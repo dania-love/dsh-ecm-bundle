@@ -6,11 +6,11 @@
 
 面向 LLM 参与的长线工程维护：以**追加式变更账本为唯一真源**，把每次改动的范围、备份、探针前后值、交叉引用、共享写者、结果与回滚点记录下来；账本投影为矩阵单元，按当前维护问题检索并注入相关条目；审计器检查数据、机制、注入与面板契约。ECM 解决「历史记不住」——使「改过什么、为什么改、回滚点在哪」成为可查询的事实而非回忆。
 
-> 表述对齐论文《LLM Agent 长线工程维护与解耦方法》§0.2(1)、§2.2、§5.1：ECM 解决的是长线维护中「历史记不住」这一类失效，不依赖模型更聪明。
+> ECM 解决的是长线维护中「历史记不住」这一类失效，不依赖模型更聪明。
 
 ---
 
-## 一、ECM 的五个部分（对齐论文 §2.2）
+## 一、ECM 的五个部分
 
 | 部分 | 说明 |
 |---|---|
@@ -102,9 +102,9 @@ Apache-2.0，见 `LICENSE`。Copyright 2026 dania-love。
 
 **ECM (Engineering Context Matrix)** is a DeepSeek Harness plugin bundle for long-running engineering maintained with LLM agents. Its **append-only change ledger is the single source of truth**: it records each change's scope, backup, before/after probe values, cross-reference values, shared-writer values, result and rollback point. The ledger is projected into matrix units and queried/injected for the current maintenance question; an auditor checks the data, mechanism, injection and panel contracts. ECM addresses "history is forgotten" — making what was changed, why, and where to roll back queryable facts rather than recollection.
 
-> Wording follows the paper "LLM Agent Long-Horizon Engineering Maintenance and Decoupling Method" (§0.2(1), §2.2, §5.1): ECM addresses the failure class of forgotten history in long-running maintenance; it does not rely on a smarter model.
+> ECM addresses the failure class of forgotten history in long-running maintenance; it does not rely on a smarter model.
 
-### The five parts of ECM (aligned with the paper §2.2)
+### The five parts of ECM
 
 | Part | Description |
 |---|---|
