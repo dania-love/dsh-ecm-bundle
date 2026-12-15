@@ -4,18 +4,21 @@
 
 **ECM（Engineering Context Matrix）· 工程上下文矩阵** — DeepSeek Harness 插件包。
 
-给编码 Agent 用的一条 **append-only 变更账本**：把「改了什么、凭什么、上次断在哪」记下来，投影成六列探针注入任务当前页，并提供一个只读矩阵面板。
+面向 LLM 参与的长线工程维护：以**追加式变更账本为唯一真源**，把每次改动的范围、备份、探针前后值、交叉引用、共享写者、结果与回滚点记录下来；账本投影为矩阵单元，按当前维护问题检索并注入相关条目；审计器检查数据、机制、注入与面板契约。ECM 解决「历史记不住」——使「改过什么、为什么改、回滚点在哪」成为可查询的事实而非回忆。
+
+> 表述对齐论文《LLM Agent 长线工程维护与解耦方法》§0.2(1)、§2.2、§5.1：ECM 解决的是长线维护中「历史记不住」这一类失效，不依赖模型更聪明。
 
 ---
 
-## 一、功能（四条）
+## 一、ECM 的五个部分（对齐论文 §2.2）
 
-| 能力 | 说明 |
+| 部分 | 说明 |
 |---|---|
-| **记账** | 每次改动记一行（14 列 CSV），只追加、不改旧行。唯一写入口是 `tools/log-cu.py` |
-| **六列探针** | 规则 / 任务 / 错误 / 学习 / 账本 / 工程上下文 六列，各给「有多少条 + 用哪条命令探」 |
-| **注入** | 每步把六列目录 + 上次压缩头 + 当前层三行注入 `systemPrompt` 的一段（默认 ≤800 字，六列永不静默丢失） |
-| **面板** | 只读 `/api/matrix-ui/*.json`：账本、矩阵、会话、探针明细，点开可看每列数据源与量法 |
+| **账本（唯一真源）** | `change-units.csv` 追加式写入（14 列，不改旧行）；每条记录改动的范围、备份、探针前后值、交叉引用前后值、共享写者前后值、结果与回滚点。唯一写入口 `tools/log-cu.py` |
+| **投影** | 账本经 `ecm-build.py` 投影为矩阵单元（`units.jsonl`），供面板与检索使用；投影是派生件、可重建，不作为真源 |
+| **探针** | `col-probe.py` 计算六列规模（规则 / 任务 / 错误 / 学习 / 账本 / 工程上下文）与新鲜度，写 `col-probes.json`；注入端按这些列渲染目录，正文按需探 |
+| **注入** | 维护请求进入时，按问题从账本与矩阵检索相关条目；每轮只注入压缩后的头部（≤260 字）与六列目录（默认 ≤800 字），完整页 / 正文按需读取；预算不足时按「命令 → 摘要 → live 切片」降级，六列最后 |
+| **审计 / 面板** | `ecm-audit.py` 分四层检查（数据、机制、注入、面板契约）并对照基线，结论 PASS/WARN/CHANGED/FAIL；只读 `/api/matrix-ui/*.json` 面板展示账本、矩阵、会话、探针明细 |
 
 ## 二、技术要点（给接手的人看）
 
@@ -97,16 +100,19 @@ Apache-2.0，见 `LICENSE`。Copyright 2026 dania-love。
 
 ## English
 
-**ECM (Engineering Context Matrix)** is a DeepSeek Harness plugin bundle for coding agents. It provides an **append-only change ledger** that records what was changed, why, and how to roll back; projects it into six-column probes injected into the task's current page; and exposes a read-only matrix panel.
+**ECM (Engineering Context Matrix)** is a DeepSeek Harness plugin bundle for long-running engineering maintained with LLM agents. Its **append-only change ledger is the single source of truth**: it records each change's scope, backup, before/after probe values, cross-reference values, shared-writer values, result and rollback point. The ledger is projected into matrix units and queried/injected for the current maintenance question; an auditor checks the data, mechanism, injection and panel contracts. ECM addresses "history is forgotten" — making what was changed, why, and where to roll back queryable facts rather than recollection.
 
-### Features
+> Wording follows the paper "LLM Agent Long-Horizon Engineering Maintenance and Decoupling Method" (§0.2(1), §2.2, §5.1): ECM addresses the failure class of forgotten history in long-running maintenance; it does not rely on a smarter model.
 
-| Capability | Description |
+### The five parts of ECM (aligned with the paper §2.2)
+
+| Part | Description |
 |---|---|
-| **Ledger** | One append-only row per change (14-column CSV); old rows are never rewritten. The single write entry is `tools/log-cu.py`. |
-| **Six-column probes** | Rules / Tasks / Errors / Learning / Ledger / Engineering Context. Each column reports how many items it holds and which command probes it. |
-| **Injection** | Every step injects the six-column directory, the last compaction header, and the current-layer three lines into `systemPrompt` (default ≤800 characters; no column is silently dropped). |
-| **Panel** | Read-only `/api/matrix-ui/*.json`: ledger, matrices, sessions, and probe details, with the data source and counting method for each column. |
+| **Ledger (single source of truth)** | `change-units.csv`, append-only (14 columns, old rows never rewritten); each row records scope, backup, before/after probe values, before/after cross-references, before/after shared writers, result, rollback. Single writer: `tools/log-cu.py`. |
+| **Projection** | `ecm-build.py` projects the ledger into matrix units (`units.jsonl`) for the panel and retrieval; the projection is derived and rebuildable, never the source of truth. |
+| **Probes** | `col-probe.py` computes the six-column sizes (Rules / Tasks / Errors / Learning / Ledger / Engineering Context) and freshness into `col-probes.json`; injection renders the directory and full text is probed on demand. |
+| **Injection** | On a maintenance request, relevant entries are retrieved from the ledger and matrix by question; each turn injects only the compacted header (≤260 chars) and the six-column directory (default ≤800 chars), with full pages read on demand; when over budget, degrade command → summary → live slice, six columns last. |
+| **Audit / panel** | `ecm-audit.py` checks four layers (data, mechanism, injection, panel contracts) against the baseline and returns PASS / WARN / CHANGED / FAIL; the read-only `/api/matrix-ui/*.json` panel shows ledger, matrices, sessions and probe details. |
 
 ### Requirements
 
