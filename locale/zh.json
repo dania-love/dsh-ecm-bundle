@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "ECM · 工程上下文矩阵",
+    "description": "给编码 Agent 用的 append-only 变更账本：投影成六列探针、注入任务当前页，附只读矩阵面板与 Python 工具链。",
+    "detail": "README.md"
+  }
+}

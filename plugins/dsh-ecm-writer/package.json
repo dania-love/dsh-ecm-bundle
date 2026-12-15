@@ -1,0 +1,21 @@
+{
+  "name": "dsh-ecm-writer",
+  "version": "0.1.0",
+  "description": "ECM 实时写入器（L2S-5）：监听 session/event，把事件增量 append-only 写进 数据根/10-上下文矩阵/sessions/<session_id>/，为 unit 提供真实 session_id",
+  "type": "module",
+  "private": true,
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "test/self-test.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "license": "Apache-2.0"
+}

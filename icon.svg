@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="ECM: six-column matrix">
+  <rect x="4" y="4" width="120" height="120" rx="20" fill="#0f172a"/>
+  <g fill="#38bdf8">
+    <rect x="18" y="24" width="12" height="80" rx="3"/>
+    <rect x="36" y="24" width="12" height="56" rx="3"/>
+    <rect x="54" y="24" width="12" height="68" rx="3"/>
+    <rect x="72" y="24" width="12" height="40" rx="3"/>
+    <rect x="90" y="24" width="12" height="72" rx="3"/>
+  </g>
+  <rect x="108" y="24" width="8" height="80" rx="2" fill="#a3e635"/>
+</svg>

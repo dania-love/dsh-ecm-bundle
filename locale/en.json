@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "ECM · Engineering Context Matrix",
+    "description": "An append-only change ledger for coding agents, projected into six probe columns and injected into the task page. Includes a read-only matrix panel and a Python toolchain.",
+    "detail": "README.md"
+  }
+}

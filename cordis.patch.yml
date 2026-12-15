@@ -1,0 +1,21 @@
+# dsh-ecm-bundle 的加载行（Cordis Loader patch）
+#
+# 三个插件各一行：
+#   ecm-inject  只读：把「任务当前页」注入 systemPrompt.section
+#   ecm-writer  只写：把会话事件 append-only 写进数据根
+#   ecm-panel   只读：矩阵面板的 Host 半（/api/matrix-ui/*.json）
+#
+# dataRoot 留空表示用默认 ~/.dsh/ecm；要换位置就填绝对路径。
+- insert:
+    - id: ecm-inject
+      name: 'dsh-ecm-bundle/plugins/ecm-inject'
+      config:
+        dataRoot: ''
+    - id: ecm-writer
+      name: 'dsh-ecm-bundle/plugins/ecm-writer'
+      config:
+        dataDir: ''
+    - id: ecm-panel
+      name: 'dsh-ecm-bundle/plugins/ecm-panel'
+      config:
+        root: ''
