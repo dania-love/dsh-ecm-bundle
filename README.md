@@ -1,5 +1,7 @@
 # dsh-ecm-bundle
 
+> 中文 | [English](#english)
+
 **ECM（Engineering Context Matrix）· 工程上下文矩阵** — DeepSeek Harness 插件包。
 
 给编码 Agent 用的一条 **append-only 变更账本**：把「改了什么、凭什么、上次断在哪」记下来，投影成六列探针注入任务当前页，并提供一个只读矩阵面板。
@@ -90,3 +92,90 @@ Apache-2.0，见 `LICENSE`。Copyright 2026 dania-love。
 ## 八、维护
 
 见 `MAINTENANCE.md`（结构、升级、备份、排障、发布）。
+
+---
+
+## English
+
+**ECM (Engineering Context Matrix)** is a DeepSeek Harness plugin bundle for coding agents. It provides an **append-only change ledger** that records what was changed, why, and how to roll back; projects it into six-column probes injected into the task's current page; and exposes a read-only matrix panel.
+
+### Features
+
+| Capability | Description |
+|---|---|
+| **Ledger** | One append-only row per change (14-column CSV); old rows are never rewritten. The single write entry is `tools/log-cu.py`. |
+| **Six-column probes** | Rules / Tasks / Errors / Learning / Ledger / Engineering Context. Each column reports how many items it holds and which command probes it. |
+| **Injection** | Every step injects the six-column directory, the last compaction header, and the current-layer three lines into `systemPrompt` (default ≤800 characters; no column is silently dropped). |
+| **Panel** | Read-only `/api/matrix-ui/*.json`: ledger, matrices, sessions, and probe details, with the data source and counting method for each column. |
+
+### Requirements
+
+- DeepSeek Harness with plugin support (`>=0.2.2-rc.5`, including 0.3.x).
+- Python ≥ 3.10 for the tools under `tools/`.
+- Node.js for the bundled self-tests.
+
+### Install
+
+```text
+plugin_manager install_bundle "file:<absolute path of this repo>"
+```
+
+After installation, the Plugin Manager should show **ECM · 工程上下文矩阵**. Three plugins are inserted by `cordis.patch.yml`:
+
+| Plugin | Role | Config keys |
+|---|---|---|
+| `ecm-inject` | Inject the six-column directory (read-only) | `dataRoot` / `allowCwd` / `denyCwd` / `budgetChars` |
+| `ecm-writer` | Append session increments (write-only) | `dataDir` / `excludePath` / `denyCwd` |
+| `ecm-panel` | Matrix panel host half (read-only) | `root` / `dshSessionsRoot` |
+
+### Quick start
+
+```bat
+:: 1) Initialize the data root (default: ~/.dsh/ecm)
+python "<repo>\tools\ecm-scaffold.py"
+
+:: 2) (Optional) Build the exclusion index if you have lane exclusion lists
+python "<repo>\tools\ecm-exclude-sync.py"
+
+:: 3) Record the first change
+python "<repo>\tools\log-cu.py" --id CU-1 --phase P1 --module "src/a.js" --scope "what changed" --result PASS --rollback "how to roll back"
+
+:: 4) One-command finish (build -> probes -> view -> baseline -> audit)
+python "<repo>\tools\ecm-finish.py"
+```
+
+Then open the matrix panel in DSH. Ledger header (14 columns; the order must not change):
+
+```
+id,date,phase,module,scope,backup,probe_before,probe_after,cross_refs_before,cross_refs_after,shared_writers_before,shared_writers_after,result,rollback
+```
+
+### Self-tests
+
+```bat
+node plugins/dsh-ecm-inject/test/render.test.mjs
+node plugins/dsh-matrix-ui/test/portable.test.mjs
+node plugins/dsh-ecm-writer/test/portable.test.mjs
+python tools/ecm-scaffold.py --selftest
+```
+
+The three Node tests are portable: they create temporary fixtures and do not read any real machine data.
+
+### Configuration example
+
+```yaml
+- insert:
+    - id: ecm-inject
+      name: 'dsh-ecm-bundle/plugins/ecm-inject'
+      config:
+        dataRoot: 'D:\ecm-data'   # empty = ~/.dsh/ecm
+        allowCwd: ['D:\work']      # empty = ['*'] allow all
+```
+
+### License
+
+Apache-2.0. See `LICENSE`. Copyright 2026 dania-love.
+
+### Maintenance
+
+See `MAINTENANCE.md` (structure, upgrade, backup, troubleshooting, release).
