@@ -1,9 +1,7 @@
 /**
  * portable.test.mjs —— 写入器的可移植自验（不碰本体数据）
  *
- * 与 test/self-test.mjs 的分工：
- *   self-test.mjs 是**本体口径**测试（94 项，含本机 QQ/访客车道路径等夹具），用于验证本机现网；
- *   本文件只验证开源关心的四件事：默认根可移植、能写、配置的 denyCwd 生效、总线可关。
+ * 只验证开源关心的几件事：默认根可移植、能写、配置的 denyCwd 生效、总线可关。
  */
 import assert from 'node:assert'
 import fs from 'node:fs'
@@ -11,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createWriter, DEFAULT_DATA_DIR, DEFAULT_DENY_CWD } from '../lib/index.js'
+import { dshHome, resolveEcmRoot } from '../../../shared/ecm-config.js'
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ecm-writer-portable-'))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -30,7 +29,23 @@ ok('1 默认落点在用户目录下、以 sessions 结尾', () => {
   assert.ok(DEFAULT_DATA_DIR.startsWith(os.homedir()), DEFAULT_DATA_DIR)
   assert.ok(DEFAULT_DATA_DIR.endsWith(path.join('10-上下文矩阵', 'sessions')), DEFAULT_DATA_DIR)
 })
-ok('2 默认不拒绝任何目录（开源版）', () => assert.deepStrictEqual(DEFAULT_DENY_CWD, []))
+ok('2 默认只挡 DSH 内部目录（$DSH_HOME/profiles、sessions）', () => {
+  const home = String(process.env.DSH_HOME || '').trim() || path.join(os.homedir(), '.dsh')
+  assert.deepStrictEqual(DEFAULT_DENY_CWD, [path.join(home, 'profiles'), path.join(home, 'sessions')])
+})
+
+ok('2b 根解析：ECM_ROOT > 配置 > 默认', () => {
+  const orig = process.env.ECM_ROOT
+  const cfgRoot = path.join(TMP, 'cfg-root')
+  const envRoot = path.join(TMP, 'env-root')
+  delete process.env.ECM_ROOT
+  assert.strictEqual(resolveEcmRoot(''), path.join(dshHome(), 'ecm'))
+  assert.strictEqual(resolveEcmRoot(cfgRoot), cfgRoot)
+  process.env.ECM_ROOT = envRoot
+  assert.strictEqual(resolveEcmRoot(cfgRoot), envRoot)
+  if (orig === undefined) delete process.env.ECM_ROOT
+  else process.env.ECM_ROOT = orig
+})
 
 {
   const w = createWriter({ dataDir: TMP, flushMs: 15 })

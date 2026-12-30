@@ -1,9 +1,7 @@
 /**
  * portable.test.mjs —— 面板插件的可移植自验（不读本体数据，全部用临时夹具）
  *
- * 与 test/smoke.mjs 的区别：
- *   smoke.mjs 是**本体口径**测试：它读固定机器的真实数据（ROOT/MOD 写死），用于验证本机现网。
- *   本文件是**开源口径**测试：自建临时数据根，只验证「插件能加载、能注册路由、能读出自己根下的数据」。
+ * 开源口径测试：自建临时数据根，只验证「插件能加载、能注册路由、能读出自己根下的数据」。
  */
 import assert from 'node:assert'
 import fs from 'node:fs'
@@ -40,7 +38,7 @@ mk('09-矩阵记忆/R-规则/rules.jsonl', '{"id":"R-1","kind":"hard"}\n')
 mk('09-矩阵记忆/T-任务/units.jsonl', '{"unit_id":"T-1"}\n')
 mk('09-矩阵记忆/B-错误/bl1.jsonl', '{"id":"B-1"}\n')
 mk('09-矩阵记忆/L-学习/learning.jsonl', '')
-mk('10-上下文矩阵/projects/ENG-DECOUPLE/units.jsonl', '{"unit_id":"CU-1","status":"done","track":"L2-agent-eng","level":3}\n')
+mk('10-上下文矩阵/projects/default/units.jsonl', '{"unit_id":"CU-1","status":"done","track":"L2-agent-eng","level":3}\n')
 fs.mkdirSync(path.join(ROOT, '10-上下文矩阵', 'sessions'), { recursive: true })
 mk('08-续接与上下文/state.json', '{"phase":"fixture"}')
 

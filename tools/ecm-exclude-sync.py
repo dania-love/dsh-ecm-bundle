@@ -1,125 +1,161 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ecm-exclude-sync.py — 生成 ECM 排除索引（QQ 私聊/群聊/学习/日记 + 桌宠）
+"""ecm-exclude-sync.py — 生成 ECM 排除索引（哪些会话不写入 ECM）
 
 为什么要有这个文件：
-  ECM 只装工程/学术/任务性会话；QQ 三个子模块（私聊、群聊、桌宠）下的会话
-  实时变动、且那边已有成体系的私聊记忆系统，收进来只会造成两套记忆耦合。
-  但"哪些会话属于那三个模块"散在几个 C 盘配置里，让插件各自去猜会漏。
-  所以集中成一份索引：本工具读锚点 → 写 _exclude-sessions.json → 插件只读这一份。
+  ECM 只装工程/任务性会话。有些会话（个人聊天、桌宠、内部 profile 引导会话等）
+  实时变动、或已有别的记忆系统，收进来只会造成两套记忆耦合。哪些会话该排除由
+  **使用者在 ecm.config.json 里配置**，本工具按配置生成一份索引，插件只读这一份。
 
-锚点（全部只读，绝不写 C 盘）：
-  1. <HOME>\\.dsh\\pet-qq-sessions.json        —— QQ 车道 → 会话 id
-  2. <HOME>\\.dsh\\storages\\whale-sense\\config.json —— 桌宠投递目标 followupSessionId
-  3. <HOME>\\.dsh\\pet-memory\\**.json           —— 里面出现的 session-<uuid> 一律纳入
+配置（ecm.config.json，全部可选；缺省只按 DSH 内部目录与 lane=deny 排除）：
+
+  {
+    "exclude": {
+      "cwdPrefixes": ["~/.dsh/profiles", "~/.dsh/sessions"],
+      "lanes": ["deny"],
+      "sessionIds": ["session-......."],
+      "anchors": [
+        "~/some/session-map.json",
+        "~/some/memory-dir"
+      ]
+    }
+  }
+
+  · cwdPrefixes  会话 cwd 落在这些前缀下 → 排除（缺省 = $DSH_HOME/profiles、$DSH_HOME/sessions）
+  · lanes        会话 index.json 的 lane 命中这些值 → 排除（缺省 = ["deny"]）
+  · sessionIds   直接列出的会话 id
+  · anchors      从这些文件/目录里扫出所有 session-<uuid>（只读；目录递归扫 *.json）
 
 用法：
   python ecm-exclude-sync.py          # 生成/刷新索引
   python ecm-exclude-sync.py --check  # 只校验索引是否与锚点一致（过期就退出码 1）
+  python ecm-exclude-sync.py --selftest
 """
 import argparse
 import io
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 from datetime import datetime
 
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
-R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
+from ecm_paths import dsh_home, load_config, resolve_root as _resolve_root
+
+T = os.path.dirname(os.path.abspath(__file__))
+R = _resolve_root(T)
 ECM = os.path.join(R, '10-上下文矩阵')
 OUT = os.path.join(ECM, '_exclude-sessions.json')
-
-DSH = os.path.join(os.path.expanduser('~'), '.dsh')
-P_QQ = os.path.join(DSH, 'pet-qq-sessions.json')
-P_SENSE = os.path.join(DSH, 'storages', 'whale-sense', 'config.json')
-P_PETMEM = os.path.join(DSH, 'pet-memory')
 
 SID_RE = re.compile(r'session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 
 
-def _is_deny_cwd(cwd):
-    """cwd 是否落在 DSH 内部目录。必须做路径规范化 + 分隔符边界，
-    否则 `<HOME>\\.dshx`、`.dsh-tools`、`...\\.dsh\\..\\Documents` 都会被误判成 DSH 内部
-    （2026-12-04 验证师造了 5 个边界样本，其中 3 个误伤、1 个漏拦）。"""
-    if not cwd:
+def _expand(p):
+    return os.path.abspath(os.path.expanduser(os.path.expandvars(str(p))))
+
+
+def _norm(p):
+    if not p:
+        return ''
+    return os.path.normcase(os.path.normpath(os.path.abspath(os.path.expanduser(str(p)))))
+
+
+def _is_under(cwd, prefixes):
+    c = _norm(cwd)
+    if not c:
         return False
-    norm = os.path.normpath(str(cwd).replace('/', '\\'))
-    base = os.path.normpath(DSH).lower()
-    low = norm.lower()
-    return low == base or low.startswith(base + '\\')
+    for r in prefixes:
+        rr = _norm(r)
+        if rr and (c == rr or c.startswith(rr.rstrip(os.sep) + os.sep)):
+            return True
+    return False
 
 
-def read_json(p):
-    with io.open(p, encoding='utf-8') as f:
-        return json.load(f)
-
-
-def collect():
-    """返回 (ids:set, sources:dict, unknown:bool)"""
-    ids = set()
-    src = {}
-    unknown = False
-
-    # 1) QQ 车道
-    try:
-        qq = read_json(P_QQ)
-        vals = [str(v) for v in qq.values() if v]
-        ids.update(vals)
-        src['pet_qq_sessions'] = {'path': P_QQ, 'lanes': len(vals),
-                                  'keys': sorted(qq.keys())}
-    except Exception as e:
-        src['pet_qq_sessions'] = {'path': P_QQ, 'error': str(e)}
-        unknown = True
-
-    # 2) 桌宠投递目标
-    try:
-        ws = read_json(P_SENSE)
-        fid = ws.get('followupSessionId')
-        if fid:
-            ids.add(str(fid))
-        src['whale_sense_followup'] = {'path': P_SENSE, 'id': fid}
-    except Exception as e:
-        src['whale_sense_followup'] = {'path': P_SENSE, 'error': str(e)}
-        unknown = True
-
-    # 3) pet-memory 里出现的任何 session id
+def _scan_anchor(path):
+    """文件：读全文找 session id；目录：递归扫 *.json。返回 (ids, error|None)。"""
     found = set()
-    if os.path.isdir(P_PETMEM):
-        for root, _dirs, files in os.walk(P_PETMEM):
+    p = _expand(path)
+    if os.path.isfile(p):
+        try:
+            with io.open(p, encoding='utf-8', errors='replace') as f:
+                found.update(SID_RE.findall(f.read()))
+        except Exception as e:
+            return found, str(e)
+        return found, None
+    if os.path.isdir(p):
+        for root, _dirs, files in os.walk(p):
             for fn in files:
                 if not fn.lower().endswith('.json'):
                     continue
-                p = os.path.join(root, fn)
                 try:
-                    with io.open(p, encoding='utf-8', errors='replace') as f:
-                        text = f.read()
+                    with io.open(os.path.join(root, fn), encoding='utf-8', errors='replace') as f:
+                        found.update(SID_RE.findall(f.read()))
                 except Exception:
                     continue
-                found.update(SID_RE.findall(text))
-        ids.update(found)
-        src['pet_memory_scan'] = {'path': P_PETMEM, 'found': len(found)}
-    else:
-        src['pet_memory_scan'] = {'path': P_PETMEM, 'missing': True}
+        return found, None
+    return found, 'not-found'
 
-    # 4) cwd 落在 DSH 内部目录（~/.dsh）或 lane=deny 的会话 —— 不是工程车道，一律排除。
-    #    2026-12-04 补：desktop profile 会开一个 cwd=<HOME>\.dsh\profiles\desktop
-    #    的空会话，而以前只从 QQ / 桌宠 / pet-memory 三个来源取 id，这类会话漏进 ECM，
-    #    车道闸就报「越界 1」。这里按 cwd 与 lane 事实补上，不再靠猜来源。
+
+def _exclude_cfg(script_dir=T):
+    cfg = load_config(script_dir) or {}
+    ex = cfg.get('exclude')
+    return ex if isinstance(ex, dict) else {}
+
+
+def collect(script_dir=T, root=None):
+    """返回 (ids:set, sources:dict, unknown:bool)"""
+    root = root or R
+    cfg = _exclude_cfg(script_dir)
+    ids = set()
+    for x in (cfg.get('sessionIds') or []):
+        s = str(x).strip()
+        if s:
+            ids.add(s)
+
+    home = dsh_home()
+    prefixes = cfg.get('cwdPrefixes')
+    if not (isinstance(prefixes, list) and prefixes):
+        prefixes = [os.path.join(home, 'profiles'), os.path.join(home, 'sessions')]
+    lanes = cfg.get('lanes')
+    if not (isinstance(lanes, list) and lanes):
+        lanes = ['deny']
+    lanes_low = {str(x).strip().lower() for x in lanes if str(x).strip()}
+
+    src = {}
+    unknown = False
+
+    anchors = cfg.get('anchors') if isinstance(cfg.get('anchors'), list) else []
+    anchor_rows = []
+    for a in anchors:
+        path = a.get('path') if isinstance(a, dict) else a
+        if not path:
+            continue
+        found, err = _scan_anchor(path)
+        ids.update(found)
+        row = {'path': str(path), 'found': len(found)}
+        if err:
+            row['error'] = err
+            unknown = True
+        anchor_rows.append(row)
+    src['anchors'] = anchor_rows
+
+    # 扫已有 ECM 会话的 index.json：cwd 在内部目录 / lane 命中 → 排除
     deny_cwd = []
-    sess_root = os.path.join(ECM, 'sessions')
+    sess_root = os.path.join(root, '10-上下文矩阵', 'sessions')
     if os.path.isdir(sess_root):
         for nm in sorted(os.listdir(sess_root)):
             idxp = os.path.join(sess_root, nm, 'index.json')
             if not os.path.isfile(idxp):
                 continue
             try:
-                rec = read_json(idxp)
+                with io.open(idxp, encoding='utf-8-sig') as f:
+                    rec = json.load(f)
             except Exception:
                 continue
             cwd = str(rec.get('cwd') or '')
             lane = str(rec.get('lane') or '')
-            if _is_deny_cwd(cwd) or str(lane).strip().lower() == 'deny':
+            if _is_under(cwd, prefixes) or lane.strip().lower() in lanes_low:
                 ids.add(nm)
                 deny_cwd.append({'session': nm, 'cwd': cwd, 'lane': lane})
     src['deny_cwd_scan'] = {'path': sess_root, 'found': len(deny_cwd), 'samples': deny_cwd[:5]}
@@ -127,13 +163,13 @@ def collect():
     return ids, src, unknown
 
 
-def build():
-    ids, src, unknown = collect()
+def build(script_dir=T, root=None):
+    ids, src, unknown = collect(script_dir, root)
     return {
         'schema': 1,
         'generated_at': datetime.now().isoformat(timespec='seconds'),
-        'purpose': 'ECM 排除索引：这些会话属于 QQ 私聊/群聊/桌宠子模块，ecm-writer 看到即完全不写',
-        'why': '会话实时变动无矩阵意义；那边已有成体系私聊记忆系统，再收一遍造成两套记忆耦合',
+        'purpose': 'ECM 排除索引：ids 里的会话不被 ecm-writer 写入（非工程车道/个人会话等）',
+        'why': '实时变动的个人会话无矩阵意义；由 ecm.config.json 的 exclude 配置驱动',
         'rule': '会话 id ∈ ids → ecm-writer 直接跳过（不建目录、不落 events/turns/compactions）',
         'unknown_sources': unknown,
         'ids': sorted(ids),
@@ -141,19 +177,84 @@ def build():
     }
 
 
+def selftest():
+    tmp = tempfile.mkdtemp(prefix='ecm-exclude-')
+    ok = []
+    try:
+        home = os.path.join(tmp, 'home')
+        data = os.path.join(tmp, 'data')
+        os.makedirs(os.path.join(home, 'profiles'))
+        sid1 = 'session-11111111-1111-1111-1111-111111111111'
+        sid2 = 'session-22222222-2222-2222-2222-222222222222'
+        with io.open(os.path.join(home, 'lanes.json'), 'w', encoding='utf-8') as f:
+            json.dump({'qq:private': sid1}, f)
+        sd = os.path.join(data, '10-上下文矩阵', 'sessions', sid2)
+        os.makedirs(sd)
+        with io.open(os.path.join(sd, 'index.json'), 'w', encoding='utf-8') as f:
+            json.dump({'session_id': sid2, 'cwd': os.path.join(home, 'profiles', 'desktop'), 'lane': 'x'}, f)
+        cfgdir = os.path.join(tmp, 'cfg')
+        os.makedirs(cfgdir)
+        cfg = {'exclude': {'anchors': [os.path.join(home, 'lanes.json')]}}
+        # collect 用 load_config(script_dir)；这里临时把 ECM_CONFIG 指到夹具配置
+        cp = os.path.join(cfgdir, 'ecm.config.json')
+        with io.open(cp, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f)
+        old = os.environ.get('ECM_CONFIG')
+        old_home = os.environ.get('DSH_HOME')
+        os.environ['ECM_CONFIG'] = cp
+        os.environ['DSH_HOME'] = home
+        try:
+            ids, src, unknown = collect(cfgdir, root=data)
+        finally:
+            if old is None:
+                os.environ.pop('ECM_CONFIG', None)
+            else:
+                os.environ['ECM_CONFIG'] = old
+            if old_home is None:
+                os.environ.pop('DSH_HOME', None)
+            else:
+                os.environ['DSH_HOME'] = old_home
+        ok.append(('1 锚点文件里的会话 id 被排除', sid1 in ids))
+        ok.append(('2 cwd 落在 DSH 内部目录的会话被排除', sid2 in ids))
+        ok.append(('3 源齐全时不标 unknown', unknown is False))
+        # 坏锚点 → unknown
+        os.environ['ECM_CONFIG'] = cp
+        try:
+            with io.open(cp, 'w', encoding='utf-8') as f:
+                json.dump({'exclude': {'anchors': [os.path.join(tmp, 'nope.json')]}}, f)
+            _i, _s, unk = collect(cfgdir, root=data)
+        finally:
+            if old is None:
+                os.environ.pop('ECM_CONFIG', None)
+            else:
+                os.environ['ECM_CONFIG'] = old
+        ok.append(('4 配置的锚点缺失 → unknown=True', unk is True))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    fail = 0
+    for name, good in ok:
+        print(('PASS ' if good else 'FAIL ') + name)
+        fail += 0 if good else 1
+    print('\n自验：%d/%d' % (len(ok) - fail, len(ok)))
+    return 0 if fail == 0 else 2
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true')
-    ap.add_argument('--root', default=None, help='ECM 数据根（不填则 ECM_ROOT / ecm.config.json / ~/.dsh/ecm）')
+    ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--root', default=None, help='ECM 数据根（缺省按 ecm_paths 解析）')
     a = ap.parse_args()
+    if a.selftest:
+        return selftest()
 
-    new = build()
-    print('锚点：')
-    for k, v in new['sources'].items():
-        desc = v.get('error') or (('lanes=%s' % v['lanes']) if 'lanes' in v
-                                  else ('id=%s' % v.get('id') if v.get('id')
-                                        else ('found=%s' % v.get('found', '缺失'))))
-        print('  %-22s %s' % (k, desc))
+    new = build(T)
+    print('排除来源：')
+    for row in new['sources'].get('anchors', []):
+        desc = row.get('error') or ('found=%s' % row.get('found'))
+        print('  anchor  %-50s %s' % (str(row.get('path'))[:50], desc))
+    dd = new['sources'].get('deny_cwd_scan', {})
+    print('  deny_cwd_scan  found=%s' % dd.get('found', 0))
     print('排除 id 合计: %d' % len(new['ids']))
     print('有源读不到     : %s' % new['unknown_sources'])
 
@@ -161,10 +262,11 @@ def main():
         if not os.path.isfile(OUT):
             print('结论: STALE —— 还没有索引文件')
             return 1
-        old = read_json(OUT)
+        with io.open(OUT, encoding='utf-8') as f:
+            old = json.load(f)
         same = sorted(old.get('ids') or []) == new['ids']
         if same:
-            print('结论: FRESH —— 索引与锚点一致')
+            print('结论: FRESH —— 索引与配置一致')
             return 0
         o, n = set(old.get('ids') or []), set(new['ids'])
         print('结论: STALE —— 需重跑（新增 %d、失效 %d）' % (len(n - o), len(o - n)))
@@ -174,6 +276,7 @@ def main():
             print('   失效:', x)
         return 1
 
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     io.open(OUT, 'w', encoding='utf-8', newline='\n').write(
         json.dumps(new, ensure_ascii=False, indent=1) + '\n')
     print('WROTE', OUT)

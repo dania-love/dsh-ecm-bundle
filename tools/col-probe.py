@@ -548,7 +548,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--selftest', action='store_true')
-    ap.add_argument('--root', default=None, help='ECM 数据根（不填则 ECM_ROOT / ecm.config.json / ~/.dsh/ecm）')
+    ap.add_argument('--root', default=None, help='ECM 数据根（缺省 ECM_ROOT > ecm.config.json > $DSH_HOME/ecm，DSH_HOME 缺省 ~/.dsh）')
     a = ap.parse_args()
     if a.selftest:
         return selftest()

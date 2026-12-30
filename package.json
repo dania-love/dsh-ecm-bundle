@@ -1,6 +1,6 @@
 {
   "name": "dsh-ecm-bundle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ECM (Engineering Context Matrix) for DeepSeek Harness: append-only change ledger, six-column probes, task-page injection, and a read-only matrix panel.",
   "type": "module",
   "license": "Apache-2.0",
@@ -8,11 +8,17 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["slots"]
     }
   },
   "exports": {
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
+    "./client": "./plugins/dsh-matrix-ui/client.js",
     "./plugins/ecm-inject": "./plugins/dsh-ecm-inject/index.js",
     "./plugins/ecm-writer": "./plugins/dsh-ecm-writer/lib/index.js",
     "./plugins/ecm-panel": "./plugins/dsh-matrix-ui/index.js"
@@ -23,11 +29,14 @@
     "locale/zh.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
+    "shared/ecm-config.js",
     "plugins/dsh-ecm-inject/index.js",
     "plugins/dsh-ecm-inject/lib/render.js",
     "plugins/dsh-ecm-inject/lib/lanes.js",
     "plugins/dsh-ecm-inject/test/render.test.mjs",
+    "plugins/dsh-ecm-inject/test/mount.test.mjs",
     "plugins/dsh-ecm-inject/package.json",
     "plugins/dsh-ecm-inject/README.md",
     "plugins/dsh-ecm-writer/lib/index.js",
@@ -52,10 +61,10 @@
     "tools/guided-recall.py",
     "MAINTENANCE.md",
     "tools/ecm-scaffold.py",
-    "plugins/dsh-ecm-inject/test/mount.test.mjs",
-    "tools/ecm-lane-heal.py"
+    "tools/ecm-lane-heal.py",
+    "tools/check-bundle.py"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": "^0.4.0-rc.2"
   }
 }

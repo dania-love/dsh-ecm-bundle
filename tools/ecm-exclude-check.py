@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ecm-exclude-check.py — 检查 ECM 里是否混入了 QQ/桌宠会话；--purge 可带证据清理
+"""ecm-exclude-check.py — 检查 ECM 里是否混入了被排除的会话；--purge 可带证据清理
 
 判定依据只有一条：ECM sessions 目录名去前缀后，是否在 _exclude-sessions.json 的 ids 里。
 
@@ -16,15 +16,16 @@ import shutil
 import sys
 from datetime import datetime
 
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
-R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
+from ecm_paths import isolation_root, resolve_root as _resolve_root
+T = os.path.dirname(os.path.abspath(__file__))
+R = _resolve_root(T)
 SESS = os.path.join(R, '10-上下文矩阵', 'sessions')
 IDX = os.path.join(R, '10-上下文矩阵', '_exclude-sessions.json')
-# 证据副本**必须放在 ECM 数据面之外**（2026-12-04 修订）：
-# 原位置在 `06-数据与记录/结果/` 下，而副本里含被排除会话的 index.json 与 turns.jsonl
-# （桌宠/QQ 会话内容）——那等于把敏感数据又搬回 ECM，违反 54 号文「QQ/访客数据不得出现在 ECM」。
-# 现在统一放 E:\ECM隔离证据\，只做留证与追溯，不参与 ECM 任何计数、面板与注入。
-EVID = os.path.join(r'E:\ECM隔离证据', 'excluded-sessions-evidence')
+# 证据副本**必须放在 ECM 数据面之外**：副本里含被排除会话的 index.json 与 turns.jsonl，
+# 放回 ECM 就等于把敏感数据又搬回数据面。隔离区路径统一由 ecm_paths.isolation_root 决定
+# （默认 = 数据根的同级目录 ecm-isolation，可用 ECM_ISOLATION 覆盖）；
+# 只做留证与追溯，不参与 ECM 任何计数、面板与注入。
+EVID = os.path.join(isolation_root(R), 'excluded-sessions-evidence')
 
 
 def bare(s):
@@ -97,7 +98,7 @@ def delete_leaf_first(d, stamp):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--purge', action='store_true')
-    ap.add_argument('--root', default=None, help='ECM 数据根（不填则 ECM_ROOT / ecm.config.json / ~/.dsh/ecm）')
+    ap.add_argument('--root', default=None, help='ECM 数据根（缺省 ECM_ROOT > ecm.config.json > $DSH_HOME/ecm，DSH_HOME 缺省 ~/.dsh）')
     a = ap.parse_args()
 
     ids, meta = load_ids()
@@ -113,10 +114,10 @@ def main():
     for nm, _ in ok:
         print('  OK    %s' % nm)
     for nm, _ in bad:
-        print('  BAD   %s  ← 属 QQ/桌宠子模块' % nm)
+        print('  BAD   %s  ← 在排除索引里' % nm)
 
     if not bad:
-        print('结论: PASS —— ECM 内没有 QQ/桌宠会话')
+        print('结论: PASS —— ECM 内没有被排除的会话')
         return 0
 
     if not a.purge:

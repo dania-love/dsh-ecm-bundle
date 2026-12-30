@@ -19,36 +19,30 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { dshHome, resolveEcmRoot } from '../../../shared/ecm-config.js'
 
 export const name = 'ecm-writer'
 
+/** 默认根：ECM_ROOT > $DSH_HOME/ecm（DSH_HOME 缺省 ~/.dsh） */
+const DEFAULT_ROOT = resolveEcmRoot()
 /** 默认落点：ECM 存储层的 sessions 分支 */
-export const DEFAULT_DATA_DIR = path.join(os.homedir(), '.dsh', 'ecm', '10-上下文矩阵', 'sessions')
+export const DEFAULT_DATA_DIR = path.join(DEFAULT_ROOT, '10-上下文矩阵', 'sessions')
 
-// ── 排除索引（2026-12-02 主人定）────────────────────────────────
-// QQ 私聊/群聊/桌宠三个子模块下的会话不进 ECM：
-//   ① 会话实时变动错综复杂，纳入矩阵无意义；
-//   ② 那边已有成体系的私聊记忆系统，再收一遍会造成两套记忆耦合。
-// 索引由 tools/ecm-exclude-sync.py 从三个 C 盘锚点生成（pet-qq-sessions.json /
-// whale-sense followupSessionId / pet-memory 扫描），本插件只读这一份。
-export const DEFAULT_EXCLUDE_JSON = path.join(os.homedir(), '.dsh', 'ecm', '10-上下文矩阵', '_exclude-sessions.json')
+// ── 排除索引 ───────────────────────────────────────────────────
+// 哪些会话不进 ECM 由使用者在 ecm.config.json 的 exclude 段配置
+// （tools/ecm-exclude-sync.py 生成 _exclude-sessions.json）；本插件只读这一份。
+export const DEFAULT_EXCLUDE_JSON = path.join(DEFAULT_ROOT, '10-上下文矩阵', '_exclude-sessions.json')
 const EXCLUDE_RECHECK_MS = 30000   // 索引 mtime 的复检间隔，避免每个事件都 stat
 
-// ── 车道闸（2026-12-04 主人令）────────────────────────────────────
-// 主人原话：「QQ、桌宠所有会话全在这个『未分组』工作区创建的，把这个工作区矩阵剔除，
-// 且永久标记为黑名单，不让它存任何东西。」
-//
-// 技术落点：「未分组」是 UI 显示名、**不是可匹配的标识**；能永久标记的是 **cwd 前缀**。
-// 今天漏进 ECM 的 4 个会话（2 个 qq-private、1 个 guests、1 个 profile）正是
-// 「新会话还没同步进 id 名单」的时间窗造成的 —— 按 cwd 拦就不会再有这个窗口。
-//
-// 规则（2026-12-04 与实现对齐，勿再照旧注释判断）：
+// ── 车道闸 ─────────────────────────────────────────────────────
+// 规则：
 //   命中 DENY 前缀 → 一个字节都不写；
 //   cwd 认不出来   → **只打标不拒**（记 lane_unknown，便于发现真工程会话被误挡）。
-// 旧注释曾写「认不出来也拒绝（fail-closed）」，与 :655 的实现相反，验证师 2026-12-04 指出后改正。
+// 默认只挡 DSH 自己的内部目录（$DSH_HOME/profiles、$DSH_HOME/sessions）；
+// 要挡别的目录用插件配置的 `denyCwd: [...]`（传了就以你的为准，见 apply）。
 export const DEFAULT_DENY_CWD = [
-  // 开源版默认不拒绝任何目录：原机器的 QQ/桌宠车道路径不进源码。
-  // 需要挡哪些目录，由插件配置的 `denyCwd: [...]` 传进来（见 apply）。
+  path.join(dshHome(), 'profiles'),
+  path.join(dshHome(), 'sessions'),
 ]
 
 /** 统一 cwd 形态用于前缀比较：小写、反斜杠、去尾斜杠 */
@@ -334,8 +328,12 @@ class EcmWriter {
     this.compactPending = new Map() // compactionId -> {at, ms, hasSummary}（合并 start/end 用）
     this.turns = []          // [{sid, row}] 轮次表（第 3 层）
     this.turnAcc = new Map() // sid -> 轮次累加器
-    // 排除索引（QQ/桌宠会话不写）
-    this.excludePath = options.excludePath === undefined ? DEFAULT_EXCLUDE_JSON : options.excludePath
+    // 排除索引：未显式配置时按 dataDir 反推同根的 10-上下文矩阵/_exclude-sessions.json
+    // （标准布局 <root>/10-上下文矩阵/sessions → <root>/10-上下文矩阵/_exclude-sessions.json）
+    const explicitExclude = options.excludePath !== undefined && options.excludePath !== null && options.excludePath !== ''
+    this.excludePath = explicitExclude
+      ? options.excludePath
+      : path.join(path.resolve(this.dataDir), '..', '..', '..', '10-上下文矩阵', '_exclude-sessions.json')
     // 2026-12-04 车道闸：按 cwd 前缀拦截（与 id 名单是**两道闸**，id 只留作兜底）
     this.denyCwd = (Array.isArray(options.denyCwd) ? options.denyCwd : DEFAULT_DENY_CWD).map(normCwd)
     this.laneDenied = new Set()       // 被车道闸拒掉的 sid（内存态，供自检读）

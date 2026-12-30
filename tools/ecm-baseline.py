@@ -16,10 +16,11 @@ from ecm_sessions import kept_sessions, excluded_sessions
 import json, io, os, sys, csv, datetime
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
-R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
+from ecm_paths import project_id as _project_id, resolve_root as _resolve_root
+T = os.path.dirname(os.path.abspath(__file__))
+R = _resolve_root(T)
 OUT = os.path.join(R, '06-数据与记录', '结果', 'ecm-expected.json')
-UNITS = os.path.join(R, '10-上下文矩阵', 'projects', 'ENG-DECOUPLE', 'units.jsonl')
+UNITS = os.path.join(R, '10-上下文矩阵', 'projects', _project_id(T), 'units.jsonl')
 SESS = os.path.join(R, '10-上下文矩阵', 'sessions')
 LEDGER = os.path.join(R, '06-数据与记录', '结果', 'change-units.csv')
 

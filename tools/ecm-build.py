@@ -34,7 +34,8 @@ import os
 import re
 import sys
 
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
+from ecm_paths import (project_id as _project_id, project_name as _project_name,
+                       resolve_root as _resolve_root)
 R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
 ECM = os.path.join(R, '10-上下文矩阵')
 CU = os.path.join(R, '06-数据与记录', '结果', 'change-units.csv')
@@ -42,7 +43,8 @@ SA = os.path.join(R, '06-数据与记录', '结果', 'step-acceptance.csv')
 # 运行时快照**不放 ECM**：它读的是此刻活着的 sessions/ 目录，不是账本的函数。
 # 放进 ECM 就破坏「可重建」（ADR-053 / 47 号文），所以落到结果目录。
 RUNTIME = os.path.join(R, '06-数据与记录', '结果', 'ecm-runtime-snapshot.json')
-PID = 'ENG-DECOUPLE'
+T = os.path.dirname(os.path.abspath(__file__))
+PID = _project_id(T)
 
 STATUS_MAP = {'PASS': 'verified', 'FAIL': 'blocked'}
 
@@ -280,7 +282,7 @@ def list_sessions():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true')
-    ap.add_argument('--root', default=None, help='ECM 数据根（不填则 ECM_ROOT / ecm.config.json / ~/.dsh/ecm）')
+    ap.add_argument('--root', default=None, help='ECM 数据根（缺省 ECM_ROOT > ecm.config.json > $DSH_HOME/ecm，DSH_HOME 缺省 ~/.dsh）')
     a = ap.parse_args()
 
     units = build_units()
@@ -325,9 +327,9 @@ def main():
         by_status[u['status']] = by_status.get(u['status'], 0) + 1
     project = {
         'project_id': PID,
-        'name': '解耦工程',
+        'name': _project_name(T),
         'kind': 'engineering',
-        'scope': '工程维护/建立 + 学术创新/研究（排除 QQ 与桌宠，ADR-030）',
+        'scope': '工程维护/建立 + 学术创新/研究（会话范围由 exclude 配置决定）',
         'units': len(units),
         'by_status': by_status,
         'updated_at': now,

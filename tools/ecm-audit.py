@@ -16,17 +16,19 @@ import json, io, os, subprocess, sys, time, glob, datetime
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 PY = sys.executable
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
-R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
-# 分体安装（2026-12-05 P7 发现）：tools 按脚本位置解析，不按数据根推。
+from ecm_paths import (isolation_root, project_id as _project_id,
+                       resolve_root as _resolve_root)
 T = os.path.dirname(os.path.abspath(__file__))
+R = _resolve_root(T)
+PROJECT_ID = _project_id(T)
+# 分体安装（2026-12-05 P7 发现）：tools 按脚本位置解析，不按数据根推。
 OUT = os.path.join(R, '06-数据与记录', '结果', 'ecm-audit.json')
 
 # 根不存在时给可读报错，而不是在写 JSON 那一步抛 FileNotFoundError（2026-12-04 空根测试暴露）。
 # 退出码 3 = 环境问题（与 0/2/1 的 PASS/WARN/FAIL 语义区分开）。
 if not os.path.isdir(R):
     print('ECM 根不存在：%s' % R)
-    print('用 --root <dir>、环境变量 ECM_ROOT、或仓库根的 ecm.config.json 指定；默认 ~/.dsh/ecm')
+    print('用 --root <dir>、环境变量 ECM_ROOT、或仓库根的 ecm.config.json 指定；默认 $DSH_HOME/ecm（DSH_HOME 缺省 ~/.dsh）')
     sys.exit(3)
 if not os.path.isdir(os.path.join(R, '06-数据与记录')):
     print('ECM 根存在但没有数据目录：%s' % os.path.join(R, '06-数据与记录'))
@@ -34,6 +36,10 @@ if not os.path.isdir(os.path.join(R, '06-数据与记录')):
     sys.exit(3)
 
 rows = []   # (level, name, detail)
+
+
+def has_tool(name):
+    return os.path.isfile(os.path.join(T, name))
 
 
 def add(level, name, detail=''):
@@ -101,7 +107,10 @@ run('车道闸 越界检查', [os.path.join(T, 'ecm-exclude-check.py')])
 run('排除索引 新鲜度', [os.path.join(T, 'ecm-exclude-sync.py'), '--check'])
 
 # ── 3. 覆盖率与绑定 ────────────────────────────────────────────
-run('覆盖率审计', [os.path.join(T, 'ecm-coverage-audit.py')])
+if has_tool('ecm-coverage-audit.py'):
+    run('覆盖率审计', [os.path.join(T, 'ecm-coverage-audit.py')])
+else:
+    add('WARN', '覆盖率审计', '未随包 ecm-coverage-audit.py（开源裁剪版）；跳过')
 
 # ── 4. 机制是否还在（不只看文件在，看能不能跑）─────────────────
 run('机制 guided-recall 自验', [os.path.join(T, 'guided-recall.py'), '--selftest'], empty_ok=True)
@@ -114,7 +123,7 @@ try:
         ledger = [r for r in csv.DictReader(f) if (r.get('id') or '').strip()]
 except Exception:
     pass
-units = jsonl(os.path.join(R, '10-上下文矩阵', 'projects', 'ENG-DECOUPLE', 'units.jsonl'))
+units = jsonl(os.path.join(R, '10-上下文矩阵', 'projects', PROJECT_ID, 'units.jsonl'))
 sess_dirs = [d for d, _idx in kept_sessions(R)]
 sess_excluded = excluded_sessions(R)
 rules = jsonl(os.path.join(R, '09-矩阵记忆', 'R-规则', 'rules.jsonl'))
@@ -145,24 +154,27 @@ for d in sess_dirs:
 add('PASS', '补档会话', ('%d 个：' % len(backfill) + ', '.join(x[:20] for x in backfill)) if backfill else '无')
 
 # ── 5b. 注入层（ECM 段在不在、R-030 是否真进了注入）──────────
-try:
-    _env2 = dict(os.environ)
-    _env2['ECM_ROOT'] = R
-    p = subprocess.run([PY, os.path.join(T, 'measure-lane-prompt.py'), '--lane', 'eng'],
-                       capture_output=True, text=True, timeout=180,
-                       encoding='utf-8', errors='replace', env=_env2)
-    line = (p.stdout or '').strip().splitlines()[0] if (p.stdout or '').strip() else ''
-    add('PASS' if ('ECM=True' in line and 'R矩阵=True' in line) else 'FAIL',
-        '注入段含 ECM 与 R 矩阵', line[:180])
-except Exception as e:
-    add('WARN', '注入段含 ECM 与 R 矩阵', '%s: %s' % (type(e).__name__, e))
+if has_tool('measure-lane-prompt.py'):
+    try:
+        _env2 = dict(os.environ)
+        _env2['ECM_ROOT'] = R
+        p = subprocess.run([PY, os.path.join(T, 'measure-lane-prompt.py'), '--lane', 'eng'],
+                           capture_output=True, text=True, timeout=180,
+                           encoding='utf-8', errors='replace', env=_env2)
+        line = (p.stdout or '').strip().splitlines()[0] if (p.stdout or '').strip() else ''
+        add('PASS' if ('ECM=True' in line and 'R矩阵=True' in line) else 'FAIL',
+            '注入段含 ECM 与 R 矩阵', line[:180])
+    except Exception as e:
+        add('WARN', '注入段含 ECM 与 R 矩阵', '%s: %s' % (type(e).__name__, e))
+else:
+    add('WARN', '注入段含 ECM 与 R 矩阵', '未随包 measure-lane-prompt.py（开源裁剪版）；跳过活体注入量测')
 
 try:
     t = io.open(os.path.join(R, '06-数据与记录', '结果', 'r-matrix-inject.txt'), encoding='utf-8').read()
-    add('PASS' if ('guided-recall' in t and '流程缺步' in t) else 'FAIL',
-        'R-030 正文已进注入文件', '%d 字' % len(t))
+    add('PASS' if t.strip() else 'WARN', '规则矩阵注入文件',
+        '%d 字%s' % (len(t), '' if t.strip() else '（空文件）'))
 except Exception as e:
-    add('WARN', 'R-030 正文已进注入文件', '读不到：%s' % e)
+    add('WARN', '规则矩阵注入文件', '未生成（可选；开源版不提供生成它的 measure-lane-prompt.py）')
 
 # ── 6. 源数据新鲜度（超过 48h 视为过期，写入 WARN 供人判断）────
 def age_h(p):
@@ -185,7 +197,7 @@ for label, rel in [('T-任务', r'09-矩阵记忆\T-任务\units.jsonl'),
 # 1) 泄漏巡检（判据③）：跑 ecm-leak-scan，活数据面必须 0
 # 2) 使用回路（判据②）：ecm-usage-loops.jsonl 至少一条且能指到已记账 CU
 # 3) 活跃副本登记（F-12 类）：_active-copies.json 的 active 文件必须存在
-# 4) 隔离区巡检：E:\ECM隔离证据 存在、在 ECM 之外、README 在
+# 4) 隔离区巡检：隔离区（ecm-isolation）存在且不在 ECM 数据面内；尚未创建只记 WARN
 # 5) 探针报表自述字段：col-probes.json 必须带 measured_at 与 measure_cmd
 import subprocess
 
@@ -224,12 +236,16 @@ if isinstance(acj, dict) and acj.get('items'):
 else:
     add('WARN', '活跃副本登记（F-12 类）', '缺少 _active-copies.json')
 
-ISO = r'E:\ECM隔离证据'
+ISO = isolation_root(R)
 iso_abs = os.path.normcase(os.path.abspath(ISO))
-iso_in_ecm = iso_abs.startswith(os.path.normcase(os.path.abspath(R)) + os.sep)
-iso_readme = os.path.isfile(os.path.join(ISO, 'README-为什么在这里.md'))
-add('PASS' if (os.path.isdir(ISO) and not iso_in_ecm and iso_readme) else 'FAIL', '隔离区巡检',
-    '存在=%s 在ECM外=%s README=%s' % (os.path.isdir(ISO), not iso_in_ecm, iso_readme))
+root_abs = os.path.normcase(os.path.abspath(R))
+iso_in_ecm = iso_abs == root_abs or iso_abs.startswith(root_abs.rstrip(os.sep) + os.sep)
+if not os.path.isdir(ISO):
+    add('WARN', '隔离区巡检', '尚未创建：%s（首次有内部会话被隔离时由 ecm-lane-heal.py 生成）' % ISO)
+elif iso_in_ecm:
+    add('FAIL', '隔离区巡检', '隔离区在 ECM 数据面内：%s' % ISO)
+else:
+    add('PASS', '隔离区巡检', '存在=True 在ECM外=True path=%s' % ISO)
 
 cpj = load(os.path.join(R, '06-数据与记录', '结果', 'col-probes.json'))
 if isinstance(cpj, dict):

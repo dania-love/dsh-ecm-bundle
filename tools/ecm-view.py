@@ -21,10 +21,11 @@ import collections
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
-R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
+from ecm_paths import project_id as _project_id, resolve_root as _resolve_root
+T = os.path.dirname(os.path.abspath(__file__))
+R = _resolve_root(T)
 STATE = os.path.join(R, '08-续接与上下文', 'state.json')
-UNITS = os.path.join(R, '10-上下文矩阵', 'projects', 'ENG-DECOUPLE', 'units.jsonl')
+UNITS = os.path.join(R, '10-上下文矩阵', 'projects', _project_id(T), 'units.jsonl')
 COLS = os.path.join(R, '06-数据与记录', '结果', 'col-probes.json')
 LEDGER = os.path.join(R, '06-数据与记录', '结果', 'change-units.csv')
 EMM_PJ = os.path.join(R, '09-矩阵记忆', 'projects.json')
@@ -72,7 +73,7 @@ L = []
 L.append('# ECM 工程记忆 · 只读视图')
 L.append('')
 L.append('> 这个文件由 `tools/ecm-view.py` 生成，**只读**。查工程记录时读它即可；')
-L.append('> 不要修改它，也不要修改 ECM 任何数据（要改请让工程会话或主人来做）。')
+L.append('> 不要修改它，也不要修改 ECM 任何数据（要改请通过工程会话或维护命令来做）。')
 L.append('')
 L.append('## 一、当前阶段')
 L.append('')

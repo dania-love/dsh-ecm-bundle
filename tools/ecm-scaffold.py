@@ -22,7 +22,9 @@ import tempfile
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-from ecm_paths import resolve_root
+from ecm_paths import project_id, project_name, resolve_root
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
 
 SA_HEADER = ('step_id,date,phase,scope,change_unit,pre_state,post_state,metrics,'
              'acceptance_criteria,evidence,result,next\n')
@@ -43,6 +45,7 @@ SIX_COLUMNS = [
 
 def plan():
     """返回 {相对路径: 内容}；内容为 '' 表示只建空文件。"""
+    pid = project_id(TOOLS)
     probes = {
         'schema': 1,
         'measured_at': '',
@@ -67,7 +70,7 @@ def plan():
         '09-矩阵记忆/T-任务/units.jsonl': '',
         '09-矩阵记忆/B-错误/bl1.jsonl': '',
         '09-矩阵记忆/L-学习/learning.jsonl': '',
-        '10-上下文矩阵/projects/ENG-DECOUPLE/units.jsonl': '',
+        '10-上下文矩阵/projects/%s/units.jsonl' % pid: '',
         '10-上下文矩阵/sessions/.keep': '',
         '08-续接与上下文/state.json': json.dumps(state, ensure_ascii=False, indent=1) + '\n',
     }
@@ -96,6 +99,8 @@ def scaffold(root, force=False, quiet=False):
         print('\n下一步：')
         print('  1) 记一条变更：python log-cu.py --id CU-1 --phase P1 --module <文件> --scope <做了什么> --result PASS --rollback <怎么撤>')
         print('  2) 一条命令收尾：python ecm-finish.py --root "%s"' % root)
+        print('  项目：%s（id=%s；要换名字改 ecm.config.json 的 project_id / project_name）'
+              % (project_name(TOOLS), project_id(TOOLS)))
     return made, skipped
 
 

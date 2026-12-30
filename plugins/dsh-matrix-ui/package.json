@@ -1,39 +1,22 @@
 {
   "name": "dsh-matrix-ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "ECM/EMM 矩阵只读面板：侧栏底部入口 + shell.overlay 面板，展示六列目录、R/T/L/B 四矩阵、账本回滚点与会话流（非矩阵）。",
+  "description": "ECM 矩阵只读面板（Host 半 + Client 半）：展示六列目录、R/T/L/B 四矩阵、账本回滚点与会话流。客户端由 bundle 根的 dsh.client 注册。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
-    "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client.js",
-    "cordis.patch.yml",
-    "locale",
-    "docs",
-    "test",
-    "icon.svg",
-    "README.md",
-    "README-验收.md"
+    "test/portable.test.mjs"
   ],
-  "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": ["slots"]
-    }
-  },
-  "meta": {
-    "title": "ECM 矩阵面板",
-    "description": "只读展示 ECM/EMM 的六列目录、四矩阵计数、账本回滚点与会话流；数字带实测时点，过期置灰，缺数据显式标注。"
+  "engines": {
+    "dsh": "^0.4.0-rc.2"
   }
 }

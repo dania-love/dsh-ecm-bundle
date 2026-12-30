@@ -19,8 +19,8 @@ import path from 'node:path'
 /** 六列契约：这六个列名是「该探什么」的接口，任何预算压缩都不许静默丢掉 */
 export const COLUMNS = ['M-ctx', 'M-rule', 'M-task', 'M-learn', 'M-err', 'M-ledger']
 
-/** 默认预算：列探针 ≤800 字（设计定稿，不随版本漂移） */
-export const DEFAULT_MAX_CHARS = 800
+/** 默认预算：列探针 ≤600 字（0.2.0 起；0.1.x 为 800）。预算仍可配，六列契约不变。 */
+export const DEFAULT_MAX_CHARS = 600
 
 /** 把 `python tools/bl1-recall.py --pre "<任务>"` 压成 `bl1-recall.py` */
 export function shortCommand(query) {
@@ -60,7 +60,7 @@ export function capText(text, n) {
  * 读「上次压缩」的头部摘要。
  * 任何异常都返回 null —— 没有压缩记录（还没压过）是正常状态，不是错误。
  */
-export function readLastCompaction(currentJsonPath, headChars = 120) {
+export function readLastCompaction(currentJsonPath, headChars = 80) {
   try {
     if (!currentJsonPath) return null
     const st = JSON.parse(readFileSync(currentJsonPath, 'utf8') || '{}')
@@ -84,7 +84,7 @@ export function readLastCompaction(currentJsonPath, headChars = 120) {
  * 纪律：只读结构化状态（goal/scope/next），最多 count 条，整段不超 maxChars；
  * 文件不存在 / 空 / 坏行：一律返回空数组，绝不抛。
  */
-export function readLiveTail(livePath, count = 3, maxChars = 220) {
+export function readLiveTail(livePath, count = 3, maxChars = 160) {
   if (!livePath) return []
   let raw
   try {
@@ -144,8 +144,8 @@ export function missingColumns(text) {
  */
 export function renderProbeInject(probesJson, opts = {}) {
   const maxChars = Number.isFinite(opts.maxChars) ? opts.maxChars : DEFAULT_MAX_CHARS
-  const summaryChars = Number.isFinite(opts.summaryChars) ? opts.summaryChars : 300
-  const compactionChars = Number.isFinite(opts.compactionChars) ? opts.compactionChars : 120
+  const summaryChars = Number.isFinite(opts.summaryChars) ? opts.summaryChars : 180
+  const compactionChars = Number.isFinite(opts.compactionChars) ? opts.compactionChars : 80
   const currentJsonPath = opts.currentJsonPath === undefined ? '' : opts.currentJsonPath
   const recallHint = String(opts.recallHint || '').trim()
   let withQuery = opts.withQuery !== false
@@ -166,7 +166,7 @@ export function renderProbeInject(probesJson, opts = {}) {
   const liveLines = readLiveTail(
     opts.livePath,
     Number.isFinite(opts.liveCount) ? opts.liveCount : 3,
-    Number.isFinite(opts.liveChars) ? opts.liveChars : 220,
+    Number.isFinite(opts.liveChars) ? opts.liveChars : 160,
   )
   const lastCompaction = readLastCompaction(currentJsonPath, compactionChars)
   const compLine = lastCompaction
@@ -229,5 +229,4 @@ export function renderProbeInject(probesJson, opts = {}) {
   const body = nl > 0 ? cut.slice(0, nl) : cut
   return body + `\n…（列探针超预算已截断，共 ${rows.length} 列；完整表见 结果/col-probes.md）`
 }
-
 

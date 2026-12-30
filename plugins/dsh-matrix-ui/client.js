@@ -17,7 +17,7 @@
  */
 if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__ModuleLoader__.load === 'function') {
   window.__ModuleLoader__.load({
-    id: 'dsh-matrix-ui',
+    id: 'dsh-ecm-bundle',
     factory: (require) => {
       var module = { exports: {} }
       var exports = module.exports
@@ -1078,10 +1078,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
         for (const it of gi) globalMap.set(String(it.session_id || ''), it)
         const nodes = []
         nodes.push(Section({ key: 'h-trk', children: '矩阵列 · 一级 → 二级 → 三级（点开钻取，再点收起＝返回上一级）' }))
-        // ── 一级：解耦工程 ──
+        // ── 一级：工程矩阵 ──
         nodes.push(h('div', { key: 'l1', className: 'mx-item' },
           h('span', { className: 'mx-k' }, 'L1'),
-          h('span', { className: 'mx-v', style: { fontWeight: 600 } }, '解耦工程（ENG-DECOUPLE）'),
+          h('span', { className: 'mx-v', style: { fontWeight: 600 } }, '工程矩阵'),
           h('span', { className: 'mx-badge' }, fmtNum(d.tracks_total || 0)),
           h('span', { style: { opacity: 0.6, fontSize: '11px', marginLeft: '6px' } },
             tracks.length + ' 条二级线')))
@@ -1102,7 +1102,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
               h('span', { className: 'mx-v' },
                 '工程会话 ' + fmtNum(g.total) + ' 个 · 已入 ECM ' + fmtNum(g.in_ecm) + ' · 仅指针 ' + fmtNum(g.not_in_ecm),
                 h('span', { style: { opacity: 0.55, fontSize: '11px', marginLeft: '6px' } },
-                  '（已排除 QQ/桌宠 ' + fmtNum(g.excluded) + ' 个 · 合计 ' + mb + ' MB）'))))
+                  '（已排除 ' + fmtNum(g.excluded) + ' 个 · 合计 ' + mb + ' MB）'))))
             for (const lane of (g.by_lane || [])) {
               nodes.push(h('div', {
                 key: 'lane-' + lane.lane,
@@ -1653,7 +1653,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
           kpi('矩阵单元', total, '三级 ' + l3sum + ' 个 · ' + tracks.length + ' 条轨道', '#3b82f6'),
           kpi('ECM 会话',
             (g.sessions_reported != null ? g.sessions_reported : '?') + '/' + (g.sessions_total != null ? g.sessions_total : '?'),
-            '已排除 ' + (g.sessions_excluded != null ? g.sessions_excluded : '?') + ' 个（QQ/桌宠）', '#10b981'),
+            '已排除 ' + (g.sessions_excluded != null ? g.sessions_excluded : '?') + ' 个（已排除会话）', '#10b981'),
           kpi('账本 CU', led.count != null ? led.count : '?',
             '快照 ' + (led.snapshot_count != null ? led.snapshot_count : '?') + ' · 之后新增 ' + (led.added_since_snapshot != null ? led.added_since_snapshot : '?'), '#f59e0b'),
           kpi('遮蔽 tokens', lc.shadowed_tokens ? Number(lc.shadowed_tokens).toLocaleString() : '—',
@@ -1923,7 +1923,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
         renderDetail: (d) => (d && d.kind === 'delta' ? DeltaDetail(d) : (d && d.kind === 'session' ? SessionDetail(d) : ListDetail(d || {}, {}))),
       }
       exports.inject = ['slots']
-      exports.name = 'dsh-matrix-ui'
+      exports.name = 'dsh-ecm-bundle'
       exports.apply = apply
       return module.exports
     },

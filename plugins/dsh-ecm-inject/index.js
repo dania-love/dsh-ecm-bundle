@@ -12,9 +12,9 @@
 //   dataRoot       ECM 数据根；默认 ~/.dsh/ecm
 //   enabled        总开关；默认 true
 //   order          section 顺序；默认 10152
-//   budgetChars    列探针预算；默认 800（设计定稿）
-//   summaryChars   M-ctx 摘要上限；默认 300
-//   liveCount/liveChars  "当前层"取几条/给多少字；默认 3 / 220
+//   budgetChars    列探针预算；默认 600（0.1.x 为 800）
+//   summaryChars   M-ctx 摘要上限；默认 180（0.1.x 为 300）
+//   liveCount/liveChars  "当前层"取几条/给多少字；默认 3 / 160（0.1.x 为 220）
 //   allowCwd       放行目录；默认 ['*']；传具体目录则只放行这些目录及其子目录
 //   denyCwd        拒绝目录（优先于 allowCwd）；默认 []
 //   legacyInjectPath 旧 ECM 页（探针不可用时兜底）；默认 '' 表示不兜底
@@ -28,6 +28,7 @@ import path from 'node:path'
 
 import { DEFAULT_MAX_CHARS, renderProbeInject, readLastCompaction } from './lib/render.js'
 import { ecmLaneAllowed } from './lib/lanes.js'
+import { resolveEcmRoot } from '../../shared/ecm-config.js'
 
 export const name = 'ecm-inject'
 
@@ -37,22 +38,18 @@ const SECTION_NAME = 'dsh-ecm:page'
 const MISS_LIMIT = 3
 const FALLBACK_CAP_CHARS = 1500
 
-function defaultRoot() {
-  return path.join(os.homedir(), '.dsh', 'ecm')
-}
-
 function resolveConfig(raw) {
   const c = raw && typeof raw === 'object' ? raw : {}
-  const dataRoot = String(c.dataRoot || '').trim() || defaultRoot()
+  const dataRoot = resolveEcmRoot(c.dataRoot)
   const num = (v, d) => (Number.isFinite(v) ? v : d)
   return {
     dataRoot,
     enabled: c.enabled !== false,
     order: num(c.order, 10152),
     budgetChars: num(c.budgetChars, DEFAULT_MAX_CHARS),
-    summaryChars: num(c.summaryChars, 300),
+    summaryChars: num(c.summaryChars, 180),
     liveCount: num(c.liveCount, 3),
-    liveChars: num(c.liveChars, 220),
+    liveChars: num(c.liveChars, 160),
     allowCwd: Array.isArray(c.allowCwd) ? c.allowCwd.slice() : ['*'],
     denyCwd: Array.isArray(c.denyCwd) ? c.denyCwd.slice() : [],
     legacyInjectPath: String(c.legacyInjectPath || '').trim(),

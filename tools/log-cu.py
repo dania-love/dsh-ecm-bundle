@@ -34,8 +34,9 @@ import os
 import subprocess
 import sys
 
-from ecm_paths import resolve_root as _resolve_root  # 根可配：--root / ECM_ROOT / ecm.config.json / ~/.dsh/ecm
-R = _resolve_root(os.path.dirname(os.path.abspath(__file__)))
+from ecm_paths import project_id as _project_id, resolve_root as _resolve_root
+T = os.path.dirname(os.path.abspath(__file__))
+R = _resolve_root(T)
 CU = os.path.join(R, '06-数据与记录', '结果', 'change-units.csv')
 SA = os.path.join(R, '06-数据与记录', '结果', 'step-acceptance.csv')
 STATE = os.path.join(R, '08-续接与上下文', 'state.json')
@@ -48,7 +49,7 @@ CU_SESSIONS = os.path.join(SESS_ROOT, 'cu-sessions.jsonl')
 # 2026-12-03：矩阵列归属侧车（二级 track / 三级 parent_unit）。
 # 与 cu-sessions.jsonl 同一条纪律：ECM 自己的组织元数据不塞进账本表头
 # （change-units.csv 有 40+ 工具在读，改列风险大）。
-UNITS_META = os.path.join(R, '10-上下文矩阵', 'projects', 'ENG-DECOUPLE', 'units-meta.jsonl')
+UNITS_META = os.path.join(R, '10-上下文矩阵', 'projects', _project_id(T), 'units-meta.jsonl')
 
 # phase -> (track, level)。**必须与 backfill-units-meta.py 的 RULES 保持一致**。
 PHASE_TRACK = [
@@ -222,7 +223,7 @@ def main():
     ap.add_argument('--sa-accept', default='')
     ap.add_argument('--sa-evidence', default='')
     ap.add_argument('--sa-next', default='')
-    ap.add_argument('--root', default=None, help='ECM 数据根（不填则 ECM_ROOT / ecm.config.json / ~/.dsh/ecm）')
+    ap.add_argument('--root', default=None, help='ECM 数据根（缺省 ECM_ROOT > ecm.config.json > $DSH_HOME/ecm，DSH_HOME 缺省 ~/.dsh）')
     a = ap.parse_args()
 
     # 防护（2026-12-04，踩过两次）：--scope 等长文本参数里若含 ASCII 双引号，

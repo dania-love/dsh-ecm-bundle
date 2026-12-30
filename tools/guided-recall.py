@@ -328,9 +328,9 @@ def selftest():
             else:
                 bad.append("CU 正样本未召回：%s" % row["id"])
         else:
-            bad.append("账本里没有可用于造样本的长 scope")
+            print("  （账本里没有长 scope，CU 正样本本条跳过）")
     else:
-        bad.append("账本读不到")
+        print("  （账本为空，CU 正样本本条跳过）")
 
     # 2) BL1 正向
     if bl1:
@@ -347,9 +347,9 @@ def selftest():
             else:
                 bad.append("BL1 正样本未召回")
         else:
-            bad.append("BL1 里没有可用于造样本的 lesson")
+            print("  （BL1 里没有可用 lesson，BL1 正样本本条跳过）")
     else:
-        bad.append("BL1 读不到")
+        print("  （BL1 为空，BL1 正样本本条跳过）")
 
     # 3) 探针正向：用探针 id 自己当查询
     if pmap:
@@ -386,7 +386,7 @@ def main():
     ap.add_argument("--pick", default="", help="勾选编号，逗号分隔，如 1,3,5")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--selftest", action="store_true", help="先自验")
-    ap.add_argument('--root', default=None, help='ECM 数据根（不填则 ECM_ROOT / ecm.config.json / ~/.dsh/ecm）')
+    ap.add_argument('--root', default=None, help='ECM 数据根（缺省 ECM_ROOT > ecm.config.json > $DSH_HOME/ecm，DSH_HOME 缺省 ~/.dsh）')
     a = ap.parse_args()
 
     if a.selftest:

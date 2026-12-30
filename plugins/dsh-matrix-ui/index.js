@@ -24,9 +24,10 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { defaultDshSessionsRoot, dshHome, resolveEcmRoot } from '../../shared/ecm-config.js'
 
 const SCHEMA = 1
-const DEFAULT_ROOT = path.join(os.homedir(), '.dsh', 'ecm')
+const DEFAULT_ROOT = resolveEcmRoot()
 const DEFAULT_STALE_HOURS = 24
 const MAX_READ_BYTES = 8 * 1024 * 1024
 const MAX_LIMIT = 500
@@ -43,7 +44,7 @@ const SESSION_SCOPED_FILES = { R: 'rules.jsonl', B: 'bl1.jsonl', L: 'learning.js
  * 探针必须能指到没入 ECM 的那些。只 stat 文件大小，绝不读正文。
  * 可在 config.dshSessionsRoot 覆盖（换机 / 换 profile 时不用改代码）。
  */
-const DEFAULT_DSH_SESSIONS_ROOT = path.join(os.homedir(), '.dsh', 'sessions')
+const DEFAULT_DSH_SESSIONS_ROOT = defaultDshSessionsRoot()
 /** 全局会话列表最多返回条数（前端显示最近 N + total；total 永远给全量）。 */
 const GLOBAL_SESSIONS_SHOWN = 60
 /** 三级钻取：每条二级线最多带回多少个三级节点（现在 1 个，留余量）。 */
@@ -86,7 +87,7 @@ function clampNumber(v, min, max, fallback) {
 
 function normaliseRoot(v) {
   const raw = String(v == null ? '' : v).trim()
-  return raw || DEFAULT_ROOT
+  return resolveEcmRoot(raw)
 }
 
 function absPath(root, rel) {
@@ -284,7 +285,7 @@ function pick(source, keys) {
  */
 function createHandlers(cfg) {
   const { root, staleHours } = cfg
-  // 全局会话根：默认 C 盘 DSH 会话目录，可被 config.dshSessionsRoot 覆盖（换机不改编代码）
+  // 全局会话根：默认 $DSH_HOME/sessions，可被 config.dshSessionsRoot 或 DSH_SESSIONS_ROOT 覆盖
   const dshSessionsRoot = String((cfg && cfg.dshSessionsRoot) || '').trim() || DEFAULT_DSH_SESSIONS_ROOT
 
   async function readMatrix(kind) {
@@ -353,23 +354,23 @@ function createHandlers(cfg) {
     if (!s.startsWith('--') || !s.endsWith('--')) return ''
     const body = s.replace(/^--/, '').replace(/--$/, '')
     if (!body) return ''
-    return body
+    const parts = body
       .split('-')
       .map((seg) => seg.replace(/~([0-9A-Fa-f]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16))))
-      .join('\\')
+    // Windows：首段是盘符（D）→ D:\a\b；类 Unix：首段不是单字母盘符 → /a/b
+    if (parts.length && /^[A-Za-z]$/.test(parts[0])) return parts[0] + ':\\' + parts.slice(1).join('\\')
+    return '/' + parts.join('/')
   }
 
-  /** 车道标签：与 ecm-coverage-audit.py 同口径。QQ 三条线本不该出现（在排除索引里），出现在这也要如实标。 */
+  /** 车道标签（通用）：DSH 内部目录 → dsh-internal；其余按工作区目录名分组（不写死任何个人目录）。 */
   function laneOfCwd(cwd) {
-    const c = String(cwd || '').toLowerCase().replace(/\//g, '\\')
-    if (!c) return 'unknown'
-    if (c.includes('workspace\\qq-private')) return 'qq-private'
-    if (c.includes('workspace\\qq-group')) return 'qq-group'
-    if (c.includes('data\\guests')) return 'qq-guest'
-    if (c.includes('\\.dsh\\profiles')) return 'dsh-profile'
-    if (c.includes('jianying')) return 'jianying'
-    if (c.includes('通用办公')) return 'office'
-    return 'engineer'
+    const raw = String(cwd || '').trim()
+    if (!raw) return 'unknown'
+    const c = raw.replace(/\\/g, '/').replace(/\/+$/, '')
+    const home = dshHome().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    if (c.toLowerCase() === home || c.toLowerCase().startsWith(home + '/')) return 'dsh-internal'
+    const parts = c.split('/').filter(Boolean)
+    return parts.length ? parts[parts.length - 1] : 'unknown'
   }
 
   /**
@@ -787,12 +788,12 @@ function createHandlers(cfg) {
     const TRACK_LEVEL = {
       'L3-agent-memory': 2, 'L2-agent-eng': 2, 'L1-eng-internal': 2, 'P2-func-func': 2, foundation: 1,
     }
-    // 二级线中文名：用主人 2026-12-03 在 52 号文 §2.2 定的四种说法（去掉「元矩阵列」后缀，面板宽度有限）。
+    // 二级线中文名（通用默认名；表外 track 原样显示，不丢）。
     const TRACK_NAME = {
-      'L3-agent-memory': 'Agent-记忆与上下文解耦工程',
-      'L2-agent-eng': 'Agent-工程解耦工程',
-      'L1-eng-internal': '工程-工程内解耦工程',
-      'P2-func-func': '功能-功能解耦工程',
+      'L3-agent-memory': 'Agent 记忆与上下文',
+      'L2-agent-eng': 'Agent 工程',
+      'L1-eng-internal': '工程内部',
+      'P2-func-func': '功能-功能',
       foundation: '地基与基线',
     }
     const TRACK_UNITS_SHOWN = 8
@@ -802,7 +803,7 @@ function createHandlers(cfg) {
     try {
       const pid = (visibleProjects[0] && visibleProjects[0].project_id)
         ? String(visibleProjects[0].project_id)
-        : 'ENG-DECOUPLE'
+        : 'default'
       const uRec = await readJsonlFile(path.join(absPath(root, REL.projectsDir), pid, 'units.jsonl'))
       if (uRec.ok) {
         tracksOk = true

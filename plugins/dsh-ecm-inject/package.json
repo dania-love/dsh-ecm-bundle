@@ -1,7 +1,7 @@
 {
   "name": "dsh-ecm-inject",
-  "version": "0.1.0",
-  "description": "ECM 六列注入插件：把「任务当前页」注入 systemPrompt.section（order 10152）。从 dsh-skill-dispatch 抽离，数据根与预算全部可配。",
+  "version": "0.2.0",
+  "description": "ECM 六列注入插件：把「任务当前页」注入 systemPrompt.section（order 10152）。数据根、预算与车道全部可配。",
   "type": "module",
   "private": true,
   "main": "index.js",
@@ -20,7 +20,7 @@
     "test/mount.test.mjs"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": "^0.4.0-rc.2"
   },
   "license": "Apache-2.0"
 }
