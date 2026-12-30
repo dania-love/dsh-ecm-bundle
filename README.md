@@ -10,6 +10,16 @@
 
 ---
 
+## 三分钟读懂
+
+1. **记账**：每次改动记一条 CU（`change-units.csv`，追加不改旧行）——改了什么、备份在哪、怎么回滚。
+2. **投影与探针**：`ecm-build.py` 把账本投成矩阵单元；`col-probe.py` 算出六列计数与新鲜度。
+3. **注入**：新会话只注入一页目录（默认 ≤600 字：六列 + 当前阶段 + 上次压缩），正文按需读，不每轮灌全文。
+4. **用起来**：在 DSH 打开矩阵面板——看板看规模与新鲜度，明细树按项目钻取；面板上的「人工操作」可一键重建 / 重算探针 / 收尾 / 终审。
+5. **健康检查**：`ecm-audit.py` 对照基线；WARN 是提醒，FAIL 才要修。新装空库有 WARN 很正常（0 FAIL 即可）。
+
+---
+
 ## 一、ECM 的五个部分
 
 | 部分 | 说明 |
@@ -27,7 +37,7 @@
 - **六列契约**：预算不够时按「砍命令 → 砍摘要 → 砍 live」的顺序退让，**六列的目录永远是最后被牺牲的**；这条有测试钉着（极小预算 400 字仍保留六列）。
 - **失败不挡路**：注入/写入/面板所有异常都被吞掉并记日志，最差退化成「没注入」而不是「会话打不开」。
 - **泛化**：根、项目名、排除名单、隐私扫描全部可配置；代码里不写死任何用户目录、盘符或个人车道。默认根 = `$DSH_HOME/ecm`（`DSH_HOME` 缺省 `~/.dsh`），三个插件与 Python 工具共用同一套解析：`ECM_ROOT` > 插件配置 > 默认。
-- **工具链**：16 个 Python 文件（14 个命令 + 2 个内部模块 `ecm_paths.py` / `ecm_sessions.py`，Python ≥3.10）。
+- **工具链**：17 个 Python 文件（15 个命令 + 2 个内部模块 `ecm_paths.py` / `ecm_sessions.py`，Python ≥3.10）。
 
 ## 三、安装
 
@@ -43,7 +53,7 @@ plugin_manager install_bundle "file:<本仓库绝对路径>"
 |---|---|---|
 | `ecm-inject` | 注入六列目录 | `dataRoot` / `allowCwd` / `denyCwd` / `budgetChars` / `summaryChars` / `liveCount` / `liveChars` / `enabled` / `order` / `recallHint` / `fallback` / `logDir` / `legacyInjectPath` |
 | `ecm-writer` | 写会话增量 | `dataDir` / `excludePath` / `denyCwd` / `flushMs` / `flushRows` |
-| `ecm-panel` | 面板 Host 半 | `root` / `staleHours` / `dshSessionsRoot` |
+| `ecm-panel` | 面板 Host 半 | `root` / `staleHours` / `dshSessionsRoot` / `actions` / `python` / `toolsDir` |
 
 > 三个插件的数据根可以各自填；**最省事的是都不填**，用 `ECM_ROOT` 或默认 `$DSH_HOME/ecm` 统一指定。`dataDir` 是 `<root>/10-上下文矩阵/sessions`，另外两个填 `<root>`。
 
@@ -123,7 +133,36 @@ id,date,phase,module,scope,backup,probe_before,probe_after,cross_refs_before,cro
 
 > 从 0.1.x 升级：项目目录由 `10-上下文矩阵/projects/ENG-DECOUPLE` 改名为 `projects/default`（或你在 `ecm.config.json` 里设的 `project_id`）；也可以不用改名，把 `project_id` 设为 `ENG-DECOUPLE` 保持旧路径。
 
-## 六、自验
+## 六、面板人工操作（DIY）
+
+面板头部会多一条「人工操作」栏（`actions.json` 列出白名单）：
+
+| 按钮 | 调用的工具 | 说明 |
+|---|---|---|
+| 重建投影 | `ecm-build.py` | 账本 → 矩阵单元 |
+| 重算探针 | `col-probe.py` | 六列计数与新鲜度 |
+| 一键收尾 | `ecm-finish.py` | 自愈→投影→探针→视图→采信基线→终审 |
+| 终审 | `ecm-audit.py` | 对照基线做全量核查 |
+
+- 开关与路径：`actions: false` 关闭；`python` 指定解释器（缺省读环境变量 `ECM_PYTHON`，再缺省 Windows 用 `python`、其他系统用 `python3`）；`toolsDir` 缺省 = bundle 自带 `tools/`。
+- 安全：只认白名单操作 + 固定参数（不拼接输入）；只允许本机 loopback 的 POST + `Content-Type: application/json` + 进程内随机令牌（防跨站伪造）；同一时刻只跑一个（忙返回 409）；超时自动终止；输出只回尾部。
+- 首次在面板点「一键收尾」会把当前状态采信为新基线（等价于命令行跑 `ecm-finish.py`）。
+
+## 七、防 OOM：大会话归档（可选，默认只报告）
+
+ECM 自身数据只有几十 MB；真正的大头是 DSH 自带会话日志（单会话可达上百 MB）。`tools/ecm-session-archive.py` 挑出「大且久未动」的会话目录，`--apply` 时整目录**移动**到归档区（不删除）：
+
+```bash
+python3 tools/ecm-session-archive.py                                  # dry-run：只列会动的
+python3 tools/ecm-session-archive.py --apply --min-mb 50 --older-days 30
+```
+
+- 阈值缺省：≥20 MB 且最后修改距今 ≥14 天；归档区缺省 `$DSH_HOME/session-archive`（`sessionArchive.archiveRoot` 或 `--archive-root` 可指到别的盘）；归档区不得在会话根里面。
+- 每移动一个会话追加一行到归档区 `archive-manifest.jsonl`（from/to/大小/文件数）；移回 = 把目录从归档区移回 `<sessions-root>/<workspace>/`。
+- 它不挂后台、不改 DSH 内存状态、不删文件；要定期执行请用系统计划任务在空闲时段调它，--older-days 是防「会话还开着」的保护，但别在会话运行中盲目 `--apply`。
+- 也可在 `ecm.config.json` 配 `sessionArchive: {"sessionsRoot": "...", "archiveRoot": "...", "minMb": 20, "olderDays": 14}`。
+
+## 八、自验
 
 ```bash
 node plugins/dsh-ecm-inject/test/render.test.mjs
@@ -134,16 +173,17 @@ python3 tools/ecm-scaffold.py --selftest
 python3 tools/ecm-exclude-sync.py --selftest
 python3 tools/ecm-leak-scan.py --selftest
 python3 tools/ecm-lane-heal.py --selftest
+python3 tools/ecm-session-archive.py --selftest
 python3 tools/check-bundle.py
 ```
 
-三套 Node 测试都是**可移植测试**（自建临时夹具，不读任何机器真实数据）。`check-bundle.py` 检查每个 `files[]` 条目都真实存在、`engines` 与客户端注册齐全、随包文件无本机路径。
+四套 Node 测试都是**可移植测试**（自建临时夹具，不读任何机器真实数据）。`check-bundle.py` 检查每个 `files[]` 条目都真实存在、`engines` 与客户端注册齐全、随包文件无本机路径。
 
-## 七、许可
+## 九、许可
 
 Apache-2.0，见 `LICENSE`。Copyright 2026 dania-love。
 
-## 八、维护
+## 十、维护
 
 见 `MAINTENANCE.md`（结构、升级、备份、排障、发布）与 `CHANGELOG.md`。
 
@@ -183,7 +223,7 @@ After installation, the Plugin Manager should show **ECM · 工程上下文矩�
 |---|---|---|
 | `ecm-inject` | Inject the six-column directory (read-only) | `dataRoot` / `allowCwd` / `denyCwd` / `budgetChars` / `summaryChars` / `liveCount` / `liveChars` / `enabled` / `order` / `recallHint` / `fallback` / `logDir` / `legacyInjectPath` |
 | `ecm-writer` | Append session increments (write-only) | `dataDir` / `excludePath` / `denyCwd` / `flushMs` / `flushRows` |
-| `ecm-panel` | Matrix panel host half (read-only) | `root` / `staleHours` / `dshSessionsRoot` |
+| `ecm-panel` | Matrix panel host half (read-only data; optional operator actions) | `root` / `staleHours` / `dshSessionsRoot` / `actions` / `python` / `toolsDir` |
 
 Leave all plugin config fields empty to use one shared root via `ECM_ROOT` or the default `$DSH_HOME/ecm`. `dataDir` is `<root>/10-上下文矩阵/sessions`; the other two take `<root>`.
 
@@ -252,6 +292,24 @@ The isolation directory lives outside the ECM data surface and is never counted,
 
 > Upgrading from 0.1.x: the project directory changed from `10-上下文矩阵/projects/ENG-DECOUPLE` to `projects/default` (or your configured `project_id`). To keep the old path, set `project_id` to `ENG-DECOUPLE`.
 
+### Panel operator actions (DIY)
+
+When enabled, the panel header shows an action bar (whitelisted server-side):
+`build` (rebuild projection), `probe` (recompute six columns), `finish` (lane-heal → build → probe → view → accept baseline → audit), `audit` (final audit).
+Configure with `actions: false` to disable, `python` to choose the interpreter (else `ECM_PYTHON`, then `python` on Windows / `python3` elsewhere), and `toolsDir` to override the bundled tools directory.
+Only loopback POST requests with `Content-Type: application/json` and the per-process random token are accepted; actions are single-flight (409 while busy), time out automatically, and never concatenate user input into the command line.
+
+### Session-log archive (optional, avoids runaway DSH logs)
+
+`tools/ecm-session-archive.py` reports DSH session directories that are both large and stale; `--apply` **moves** them (never deletes) to the archive root and appends one line per move to `archive-manifest.jsonl`:
+
+```bash
+python3 tools/ecm-session-archive.py                                  # dry-run
+python3 tools/ecm-session-archive.py --apply --min-mb 50 --older-days 30
+```
+
+Defaults: ≥20 MB and last modified ≥14 days ago; archive root `$DSH_HOME/session-archive` (override with `--archive-root` or `sessionArchive.archiveRoot` in `ecm.config.json`). It schedules nothing itself, never touches DSH runtime state, and never deletes; run it from an OS scheduler if you want periodic archiving.
+
 ### Self-tests
 
 ```bash
@@ -263,10 +321,11 @@ python3 tools/ecm-scaffold.py --selftest
 python3 tools/ecm-exclude-sync.py --selftest
 python3 tools/ecm-leak-scan.py --selftest
 python3 tools/ecm-lane-heal.py --selftest
+python3 tools/ecm-session-archive.py --selftest
 python3 tools/check-bundle.py
 ```
 
-The Node tests are portable: they create temporary fixtures and do not read any real machine data. `check-bundle.py` verifies that every `files[]` entry exists, the `engines` and client manifests are complete, and shipped files contain no hardcoded user-home paths.
+The four Node test suites are portable: they create temporary fixtures and do not read any real machine data. `check-bundle.py` verifies that every `files[]` entry exists, the `engines` and client manifests are complete, and shipped files contain no hardcoded user-home paths.
 
 ### License & maintenance
 

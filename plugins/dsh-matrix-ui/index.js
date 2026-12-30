@@ -16,14 +16,19 @@
  *   两者都必须出现在前端；超过 staleHours 的前端置灰并标「过期」。
  *
  * 注册点（与 48 号文 §10 施工单一致）：
- *   GET /api/matrix-ui/overview.json   总览（顶层结构 + 计数 + 覆盖率 + 时点）
- *   GET /api/matrix-ui/list.json       某列条目（点开才拉）
- *   GET /api/matrix-ui/session.json    单会话轮次 / 压缩摘要头部
+ *   GET  /api/matrix-ui/overview.json   总览（顶层结构 + 计数 + 覆盖率 + 时点）
+ *   GET  /api/matrix-ui/list.json       某列条目（点开才拉）
+ *   GET  /api/matrix-ui/session.json    单会话轮次 / 压缩摘要头部
+ *   GET  /api/matrix-ui/actions.json    可人工操作的白名单 + 本次令牌
+ *   POST /api/matrix-ui/action.json     执行一个白名单操作（重建投影/重算探针/一键收尾/终审）
  */
 
 import { readFile, readdir, stat } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defaultDshSessionsRoot, dshHome, resolveEcmRoot } from '../../shared/ecm-config.js'
 
 const SCHEMA = 1
@@ -49,6 +54,21 @@ const DEFAULT_DSH_SESSIONS_ROOT = defaultDshSessionsRoot()
 const GLOBAL_SESSIONS_SHOWN = 60
 /** 三级钻取：每条二级线最多带回多少个三级节点（现在 1 个，留余量）。 */
 const LEVEL3_SHOWN = 40
+
+/** 面板「人工操作」可调用的工具目录：默认 = bundle 根的 tools/（本文件在 <root>/plugins/dsh-matrix-ui/）。 */
+const BUNDLE_TOOLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'tools')
+const ACTION_BODY_MAX = 16 * 1024
+const ACTION_TAIL_MAX = 4000
+/**
+ * 白名单操作：id → 固定工具 + 固定参数，绝不做参数拼接（防命令注入）。
+ * acceptance：哪些退出码算成功（audit/finish 的 2 = 只有 WARN/CHANGED，没有 FAIL）。
+ */
+const ACTIONS = [
+  { id: 'build', label: '重建投影', tool: 'ecm-build.py', timeoutMs: 120000, acceptance: [0], description: '账本 → 矩阵单元（ecm-build）' },
+  { id: 'probe', label: '重算探针', tool: 'col-probe.py', timeoutMs: 120000, acceptance: [0], description: '重算六列计数与新鲜度（col-probe）' },
+  { id: 'finish', label: '一键收尾', tool: 'ecm-finish.py', timeoutMs: 420000, acceptance: [0, 2], description: '自愈→投影→探针→视图→采信基线→终审（ecm-finish）' },
+  { id: 'audit', label: '终审', tool: 'ecm-audit.py', timeoutMs: 180000, acceptance: [0, 2], description: '对照基线做全量核查（ecm-audit）' },
+]
 
 /** 相对 `root` 的数据源清单。改这里就等于改口径，别在别处散写路径。 */
 const REL = {
@@ -1257,6 +1277,170 @@ function sendJson(res, status, payload) {
   }
 }
 
+/**
+ * 面板人工操作执行器（白名单 + 单并发 + 超时终止）。
+ * @param {{root?:string, toolsDir?:string, python?:string, enabled?:boolean}} opts
+ */
+export function createActionRunner(opts = {}) {
+  const root = String(opts.root || '').trim()
+  const toolsDir = String(opts.toolsDir || '').trim() || BUNDLE_TOOLS_DIR
+  const python = String(opts.python || '').trim() || (process.platform === 'win32' ? 'python' : 'python3')
+  const enabled = opts.enabled !== false
+  const token = randomUUID()
+  let running = null
+
+  function list() {
+    return {
+      ok: true,
+      schema: SCHEMA,
+      enabled,
+      running: running ? { action: running.id, startedAt: new Date(running.startedAt).toISOString() } : null,
+      token: enabled ? token : '',
+      actions: enabled ? ACTIONS.map((a) => ({ id: a.id, label: a.label, description: a.description, timeoutMs: a.timeoutMs })) : [],
+    }
+  }
+
+  async function run(id) {
+    if (!enabled) return { ok: false, error: 'actions-disabled', message: '面板操作已禁用（插件配置 actions: false）' }
+    const def = ACTIONS.find((a) => a.id === id)
+    if (!def) return { ok: false, error: 'unknown-action', message: '未知操作：' + String(id).slice(0, 40) }
+    if (running) return { ok: false, error: 'busy', message: '有操作正在执行：' + running.id }
+    if (!root) return { ok: false, error: 'no-root', message: '未配置数据根' }
+    const toolPath = path.join(toolsDir, def.tool)
+    try {
+      const st = await stat(toolPath)
+      if (!st.isFile()) throw new Error('not-a-file')
+    } catch {
+      return { ok: false, error: 'tool-missing', message: '工具不存在：' + def.tool + '（检查 toolsDir 配置或重新安装 bundle）' }
+    }
+    const startedAt = Date.now()
+    running = { id, startedAt }
+    try {
+      const result = await new Promise((resolve) => {
+        let out = ''
+        let err = ''
+        let settled = false
+        let child = null
+        let timer = null
+        const finish = (payload) => {
+          if (settled) return
+          settled = true
+          if (timer) clearTimeout(timer)
+          resolve(payload)
+        }
+        try {
+          child = spawn(python, [toolPath, '--root', root], {
+            cwd: toolsDir,
+            env: { ...process.env, ECM_ROOT: root, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        } catch (e) {
+          finish({ exitCode: null, timedOut: false, stdout: '', stderr: '', spawnError: errText(e) })
+          return
+        }
+        child.stdout.on('data', (d) => { out = (out + (Buffer.isBuffer(d) ? d.toString('utf8') : String(d))).slice(-ACTION_TAIL_MAX * 2) })
+        child.stderr.on('data', (d) => { err = (err + (Buffer.isBuffer(d) ? d.toString('utf8') : String(d))).slice(-ACTION_TAIL_MAX) })
+        child.on('error', (e) => finish({ exitCode: null, timedOut: false, stdout: out, stderr: err, spawnError: String((e && e.message) || e) }))
+        timer = setTimeout(() => {
+          try { child.kill() } catch { /* 关不掉也不能让面板请求挂着 */ }
+          finish({ exitCode: null, timedOut: true, stdout: out, stderr: err, spawnError: undefined })
+        }, def.timeoutMs)
+        child.on('close', (code) => finish({ exitCode: code, timedOut: false, stdout: out, stderr: err, spawnError: undefined }))
+      })
+      const ok = result.spawnError === undefined && !result.timedOut && def.acceptance.includes(result.exitCode)
+      const message = ok
+        ? ((def.id === 'finish' || def.id === 'audit') && result.exitCode === 2 ? '完成（只有 WARN/CHANGED，没有 FAIL）' : '完成')
+        : (result.spawnError ? '启动失败：' + result.spawnError
+          : (result.timedOut ? '超时已终止' : '未通过（exit ' + result.exitCode + '）'))
+      return {
+        ok,
+        action: def.id,
+        exitCode: result.exitCode,
+        timedOut: result.timedOut,
+        durationMs: Date.now() - startedAt,
+        stdoutTail: result.stdout.slice(-ACTION_TAIL_MAX),
+        stderrTail: result.stderr.slice(-1500),
+        message,
+      }
+    } finally {
+      running = null
+    }
+  }
+
+  return { list, run, token }
+}
+
+async function readJsonBody(req, maxBytes) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    total += b.length
+    if (total > maxBytes) {
+      const e = new Error('body-too-large')
+      e.code = 'BODY_TOO_LARGE'
+      throw e
+    }
+    chunks.push(b)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  try {
+    return JSON.parse(raw || '{}')
+  } catch {
+    const e = new Error('bad-json')
+    e.code = 'BAD_JSON'
+    throw e
+  }
+}
+
+/** 面板写操作路由：只收本机 POST + application/json + 进程内随机令牌（防跨站伪造）。 */
+export function makeActionRoute(runner) {
+  return async (req, res) => {
+    try {
+      if (!isLoopback(req)) {
+        sendJson(res, 403, { ok: false, schema: SCHEMA, error: 'loopback-only' })
+        return
+      }
+      const method = String((req && req.method) || 'GET').toUpperCase()
+      if (method !== 'POST') {
+        sendJson(res, 405, { ok: false, schema: SCHEMA, error: 'post-only', message: '只接受 POST' })
+        return
+      }
+      const ct = String((req.headers && req.headers['content-type']) || '').toLowerCase()
+      if (!ct.includes('application/json')) {
+        sendJson(res, 415, { ok: false, schema: SCHEMA, error: 'json-required', message: '需要 Content-Type: application/json' })
+        return
+      }
+      const info = runner.list()
+      if (!info.enabled) {
+        sendJson(res, 403, { ok: false, schema: SCHEMA, error: 'actions-disabled', message: '面板操作已禁用' })
+        return
+      }
+      let body
+      try {
+        body = await readJsonBody(req, ACTION_BODY_MAX)
+      } catch (e) {
+        const too = e && e.code === 'BODY_TOO_LARGE'
+        sendJson(res, too ? 413 : 400, { ok: false, schema: SCHEMA, error: too ? 'body-too-large' : 'bad-json' })
+        return
+      }
+      if (String((body && body.token) || '') !== runner.token) {
+        sendJson(res, 403, { ok: false, schema: SCHEMA, error: 'bad-token', message: '令牌不匹配（刷新面板后重试）' })
+        return
+      }
+      const result = await runner.run(String((body && body.action) || ''))
+      const status = result.ok ? 200
+        : (result.error === 'busy' ? 409
+          : (result.error === 'actions-disabled' ? 403
+            : ((result.error === 'unknown-action' || result.error === 'tool-missing') ? 400 : 200)))
+      sendJson(res, status, { schema: SCHEMA, ...result })
+    } catch (e) {
+      sendJson(res, 500, { ok: false, schema: SCHEMA, error: errText(e) })
+    }
+  }
+}
+
 function makeRoute(runner) {
   return async (req, res) => {
     try {
@@ -1285,12 +1469,22 @@ export function apply(ctx, config = {}) {
   const staleHours = clampNumber(config && config.staleHours, 1, 24 * 365, DEFAULT_STALE_HOURS)
   const dshSessionsRoot = String((config && config.dshSessionsRoot) || '').trim() || DEFAULT_DSH_SESSIONS_ROOT
   const handlers = createHandlers({ root, staleHours, dshSessionsRoot })
+  const python = String((config && config.python) || process.env.ECM_PYTHON || '').trim()
+    || (process.platform === 'win32' ? 'python' : 'python3')
+  const toolsDir = String((config && config.toolsDir) || '').trim() || BUNDLE_TOOLS_DIR
+  const actionRunner = createActionRunner({
+    root,
+    toolsDir,
+    python,
+    enabled: !(config && config.actions === false),
+  })
 
   ctx.inject(['webServer'], (webCtx) => {
     const routes = [
       ['/api/matrix-ui/overview.json', (query) => handlers.overview(query)],
       ['/api/matrix-ui/list.json', (query) => handlers.list(query)],
       ['/api/matrix-ui/session.json', (query) => handlers.session(query)],
+      ['/api/matrix-ui/actions.json', () => actionRunner.list()],
     ]
     for (const [routePath, runner] of routes) {
       try {
@@ -1299,8 +1493,13 @@ export function apply(ctx, config = {}) {
         // 路由注册失败只影响面板取数，不影响宿主；面板会显示「数据未覆盖」
       }
     }
+    try {
+      webCtx.webServer.register({ kind: 'exact', path: '/api/matrix-ui/action.json', handler: makeActionRoute(actionRunner) })
+    } catch {
+      // 写操作路由注册失败只影响面板按钮，不影响只读看板
+    }
   })
 }
 
 /** 给自检脚本用的导出面（不属于插件 API，别在别处引用）。 */
-export const __internals = { createHandlers, parseCsv, parseSummaryLines, REL, SCHEMA }
+export const __internals = { createHandlers, parseCsv, parseSummaryLines, REL, SCHEMA, ACTIONS, createActionRunner, makeActionRoute }

@@ -53,7 +53,7 @@ const ctx = {
 }
 mod.apply(ctx, { root: ROOT })
 
-function call(routePath, query) {
+function call(routePath, query, opts = {}) {
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 0,
@@ -64,7 +64,15 @@ function call(routePath, query) {
         resolve({ status: this.statusCode, json: parsed })
       },
     }
-    const req = { url: routePath + (query ? '?' + query : ''), socket: { remoteAddress: '127.0.0.1' } }
+    const req = {
+      method: opts.method || 'GET',
+      url: routePath + (query ? '?' + query : ''),
+      headers: opts.headers || {},
+      socket: { remoteAddress: '127.0.0.1' },
+    }
+    if (opts.body !== undefined) {
+      req[Symbol.asyncIterator] = async function* () { yield Buffer.from(opts.body, 'utf8') }
+    }
     Promise.resolve(routes.get(routePath)(req, res)).catch(reject)
   })
 }
@@ -83,7 +91,12 @@ function ok(name, fn) {
 
 const ov = await call('/api/matrix-ui/overview.json')
 
-ok('1 三条路由都注册了', () => assert.strictEqual(routes.size, 3, [...routes.keys()].join(',')))
+ok('1 五条路由都注册了（三条只读 + actions 列表 + action 执行）', () => {
+  assert.deepStrictEqual([...routes.keys()].sort(), [
+    '/api/matrix-ui/action.json', '/api/matrix-ui/actions.json', '/api/matrix-ui/list.json',
+    '/api/matrix-ui/overview.json', '/api/matrix-ui/session.json',
+  ])
+})
 ok('2 overview 200 且 ok:true', () => {
   assert.strictEqual(ov.status, 200)
   assert.strictEqual(ov.json.ok, true, JSON.stringify(ov.json).slice(0, 120))
@@ -112,6 +125,56 @@ const bad = await call('/api/matrix-ui/list.json', 'col=NOPE')
 ok('11 未知列 ok:false + allowed_columns', () => {
   assert.strictEqual(bad.json.ok, false)
   assert.ok(Array.isArray(bad.json.allowed_columns) && bad.json.allowed_columns.length > 0, '缺 allowed_columns')
+})
+
+// ---- 人工操作（白名单 + POST + JSON + 令牌）----
+const acts = await call('/api/matrix-ui/actions.json')
+ok('12 actions.json：启用且列出 4 个白名单操作与令牌', () => {
+  assert.strictEqual(acts.status, 200)
+  assert.strictEqual(acts.json.ok, true)
+  assert.strictEqual(acts.json.enabled, true)
+  assert.deepStrictEqual(acts.json.actions.map((a) => a.id), ['build', 'probe', 'finish', 'audit'])
+  assert.ok(typeof acts.json.token === 'string' && acts.json.token.length >= 16, '缺进程内令牌')
+})
+const TOKEN = acts.json.token
+const actPost = (body, extra = {}) => call('/api/matrix-ui/action.json', '', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...(extra.headers || {}) },
+  body: JSON.stringify(body),
+})
+const wrongToken = await actPost({ action: 'audit', token: 'wrong' })
+ok('13 错误令牌 → 403 bad-token', () => {
+  assert.strictEqual(wrongToken.status, 403)
+  assert.strictEqual(wrongToken.json.error, 'bad-token')
+})
+const unknown = await actPost({ action: 'rm -rf /', token: TOKEN })
+ok('14 未知操作 → 400 unknown-action（只认白名单）', () => {
+  assert.strictEqual(unknown.status, 400)
+  assert.strictEqual(unknown.json.error, 'unknown-action')
+})
+const getAction = await call('/api/matrix-ui/action.json')
+ok('15 GET 执行路由 → 405 post-only', () => {
+  assert.strictEqual(getAction.status, 405)
+  assert.strictEqual(getAction.json.error, 'post-only')
+})
+const formPost = await call('/api/matrix-ui/action.json', '', {
+  method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'action=audit',
+})
+ok('16 非 JSON Content-Type → 415 json-required', () => {
+  assert.strictEqual(formPost.status, 415)
+  assert.strictEqual(formPost.json.error, 'json-required')
+})
+const disabledRunner = mod.__internals.createActionRunner({ root: ROOT, toolsDir: ROOT, enabled: false })
+const disabledRun = await disabledRunner.run('audit')
+ok('17 配置 actions:false → 执行被拒（actions-disabled）', () => {
+  assert.strictEqual(disabledRunner.list().enabled, false)
+  assert.strictEqual(disabledRun.ok, false)
+  assert.strictEqual(disabledRun.error, 'actions-disabled')
+})
+const missingTool = await mod.__internals.createActionRunner({ root: ROOT, toolsDir: ROOT, enabled: true }).run('audit')
+ok('18 工具缺失 → tool-missing（不抛）', () => {
+  assert.strictEqual(missingTool.ok, false)
+  assert.strictEqual(missingTool.error, 'tool-missing')
 })
 
 for (const [st, name] of checks) console.log(st + ' ' + name)

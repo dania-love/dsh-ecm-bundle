@@ -52,18 +52,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 - New selftests: `ecm-exclude-sync.py --selftest`, `ecm-leak-scan.py --selftest` extended.
 - `guided-recall.py --selftest` no longer fails on an empty store (fresh install).
 - Fresh-install smoke: `ecm-scaffold.py → log-cu.py → ecm-finish.py` on a temp root: 0 FAIL.
+- Matrix panel portable test extended to 18 checks (actions list/token/405/415/unknown/disabled/missing-tool).
+- `ecm-session-archive.py --selftest` (7 checks: threshold filter, dry-run, move, manifest, idempotent, guard).
 
 ### Token budget (injection)
 - Default injection budget `budgetChars` 800 → **600**; `summaryChars` 300 → **180**;
   `compactionChars` 120 → **80**; `liveChars` 220 → **160**. Six-column contract and the
   command lines are unchanged; on a local real-data fixture the rendered section went from
-  649 to 460 chars with all six columns and all command hints intact.
+649 to 460 chars with all six columns and all command hints intact.
+
+### Panel operator actions (DIY)
+- New `GET /api/matrix-ui/actions.json` + `POST /api/matrix-ui/action.json`.
+- Whitelisted actions: `build` (ecm-build.py), `probe` (col-probe.py), `finish` (ecm-finish.py),
+  `audit` (ecm-audit.py). Fixed argv only; no user input reaches the command line.
+- Loopback-only POST + `Content-Type: application/json` + per-process random token; single-flight
+  (409 busy); per-action timeout; stdout/stderr tail returned; audit/finish exit 2 counts as success
+  (WARN-only). Config: `actions` (default true), `python` (or `ECM_PYTHON`), `toolsDir`.
+- Client: action bar in the panel header with in-flight state and last result message.
+
+### Session-log archive (optional OOM mitigation)
+- New `tools/ecm-session-archive.py`: dry-run by default; picks session directories ≥ `minMb`
+  and older than `olderDays`; `--apply` moves them into the archive root (never deletes),
+  appends `archive-manifest.jsonl`; refuses archive root inside the sessions root.
+- Also configurable via `ecm.config.json` → `sessionArchive` (`sessionsRoot`, `archiveRoot`, `minMb`, `olderDays`).
+
+### Docs
+- README: 3-minute intro, operator-actions section, session-archive section, updated tool count
+  (17 Python files = 15 commands + 2 helper modules), four Node test suites + new selftests.
 
 ### Known limitations (not addressed in 0.2.0)
-- Panel is still read-only (no operator buttons for rebuild/probe/baseline).
-- Session-log size/OOM automation is not part of this bundle.
 - Coverage audit and live prompt measurement scripts are not shipped in the open-source
   bundle; the audit reports those checks as WARN.
+- The bundle was verified against DSH 0.4.0-rc.2 source and with host/unit/integration tests;
+  a real profile install/visual check of the panel was not performed in the build environment.
+- Session archiving is a manual/schedulable tool, not a daemon; it never runs automatically.
 
 ## [0.1.0] - 2026-12-04
 

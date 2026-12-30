@@ -70,6 +70,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
 .mx-grow{flex:1;min-width:0}
 .mx-btn{height:26px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);border:1px solid var(--dsw-alias-border-l3,#3a3a3a);background:transparent;color:inherit;font-size:12px;font-family:inherit;cursor:pointer}
 .mx-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14))}
+.mx-actbar{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--dsw-alias-border-l3,#3a3a3a);background:rgba(255,255,255,.02)}
+.mx-actbar .mx-btn{height:24px;padding:0 9px;font-size:11.5px}
+.mx-actbar .mx-btn:disabled{opacity:.5;cursor:default}
+.mx-actk{font-size:11.5px;color:var(--dsw-alias-label-caption,#8b9096);margin-right:2px}
+.mx-actmsg{flex-basis:100%;margin:2px 0 0;font-size:11.5px;color:var(--dsw-alias-label-caption,#8b9096);white-space:pre-wrap;word-break:break-word;max-height:86px;overflow:auto}
+.mx-actmsg.err{color:#ff7b72}
 .mx-x{width:28px;height:28px;border:none;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font-size:16px;line-height:1;cursor:pointer;opacity:.75}
 .mx-x:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14));opacity:1}
 .mx-body {
@@ -412,6 +418,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
         loadedAt: 0,
         // §12 #7：delta 结果（added = 上次打开之后新增的 unit 条目）
         delta: null,
+        // 面板人工操作（0.2.0）：白名单列表 + 是否正在执行 + 最近一次结果
+        actions: null,
+        acting: false,
+        actionMsg: '',
       }
       const listeners = new Set()
       function set(patch) {
@@ -608,6 +618,51 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
           })
         } catch (e) {
           set({ loading: false, error: '取不到数据：' + String((e && e.message) || e) })
+        }
+      }
+
+      /** 取「人工操作」白名单与本次令牌（GET，只读）。 */
+      async function loadActions() {
+        try {
+          const data = await fetchJson(API_BASE + 'actions.json')
+          set({ actions: data })
+        } catch (e) {
+          set({ actions: { ok: false, enabled: false, error: String((e && e.message) || e) } })
+        }
+      }
+
+      /** 执行一个白名单操作（POST JSON + 令牌；同一时刻只允许一个）。 */
+      async function runAction(id) {
+        const a = state.actions
+        if (!a || !a.enabled || state.acting) return
+        const def = (a.actions || []).find((x) => x.id === id)
+        set({ acting: true, actionMsg: '正在执行：' + ((def && def.label) || id) + '…' })
+        try {
+          const res = await fetch(API_BASE + 'action.json', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: id, token: a.token }),
+          })
+          let data = null
+          try { data = await res.json() } catch (e) { data = null }
+          if (!data || !data.ok) {
+            const detail = data && (data.stdoutTail || data.stderrTail)
+            const tail = detail ? '\n' + String(detail).trim().split('\n').slice(-3).join('\n') : ''
+            set({
+              acting: false,
+              actionMsg: '失败：' + ((data && (data.message || data.error)) || ('HTTP ' + res.status)) + tail,
+            })
+            return
+          }
+          const lines = String(data.stdoutTail || '').trim().split('\n').filter(Boolean)
+          const last = lines.length ? lines[lines.length - 1].trim() : ''
+          set({
+            acting: false,
+            actionMsg: '✓ ' + (data.message || '完成') + '（' + Math.round((data.durationMs || 0) / 100) / 10 + 's）' + (last ? '\n' + last : ''),
+          })
+          await loadOverview()
+        } catch (e) {
+          set({ acting: false, actionMsg: '失败：' + String((e && e.message) || e) })
         }
       }
 
@@ -1789,6 +1844,21 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
               type: 'button', className: 'mx-x', 'aria-label': t('panel.close'), title: t('panel.close'),
               onClick: () => set({ open: false }),
             }, '×')),
+          (s.actions && s.actions.enabled)
+            ? h('div', { className: 'mx-actbar' },
+              h('span', { className: 'mx-actk' }, s.acting ? '执行中…' : '人工操作'),
+              (s.actions.actions || []).map((a) => h('button', {
+                key: 'act-' + a.id,
+                type: 'button',
+                className: 'mx-btn',
+                title: (a.description || '') + ' · 最长等待 ' + Math.round((a.timeoutMs || 0) / 1000) + 's',
+                disabled: Boolean(s.acting),
+                onClick: () => runAction(a.id),
+              }, a.label || a.id)),
+              s.actionMsg
+                ? h('div', { className: 'mx-actmsg' + (/^失败/.test(s.actionMsg) ? ' err' : ''), role: 'status' }, s.actionMsg)
+                : null)
+            : null,
           h('div', { className: 'mx-body' },
             s.error ? h('div', { className: 'mx-err', style: { marginBottom: '8px' } }, s.error) : null,
             body),
@@ -1819,6 +1889,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
         React.useEffect(() => {
           if (!s.open) return undefined
           loadOverview()
+          loadActions()
           const onKey = (e) => { if (e.key === 'Escape') set({ open: false }) }
           try { document.addEventListener('keydown', onKey) } catch (e) { /* 无 document 时跳过 */ }
           return () => {

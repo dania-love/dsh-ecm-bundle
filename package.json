@@ -62,7 +62,8 @@
     "MAINTENANCE.md",
     "tools/ecm-scaffold.py",
     "tools/ecm-lane-heal.py",
-    "tools/check-bundle.py"
+    "tools/check-bundle.py",
+    "tools/ecm-session-archive.py"
   ],
   "engines": {
     "dsh": "^0.4.0-rc.2"

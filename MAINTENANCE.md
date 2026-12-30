@@ -13,7 +13,7 @@ LICENSE                            Apache-2.0
 plugins/dsh-ecm-inject/            注入（只读）—— lib/render.js 是渲染核心
 plugins/dsh-ecm-writer/            写入（只写）—— lib/index.js 是唯一写盘处
 plugins/dsh-matrix-ui/             面板（只读）—— index.js Host 半，client.js 前端
-tools/                             16 个 Python 文件（14 个命令 + ecm_paths.py / ecm_sessions.py）
+tools/                             17 个 Python 文件（15 个命令 + ecm_paths.py / ecm_sessions.py）
 ```
 
 `_docs-reference/`、`_sandbox-ecm/`、`_manifest.json`、`README-克隆说明.md` **不随包**（它们是设计历史与沙盘，已被 `.gitignore` 排除）。
@@ -47,6 +47,8 @@ tools/                             16 个 Python 文件（14 个命令 + ecm_pat
 | --- | --- |
 | 注入段没出现 | 插件是否启用；`allowCwd` 是否命中会话 cwd；`col-probes.json` 是否存在；`dataRoot` / `ECM_ROOT` 是否指向对的数据根 |
 | 面板 404 / 不显示入口 | bundle 根是否有 `dsh.client` 与 `./client` 导出；`client.js` 的 `__ModuleLoader__.load` id 是否等于包名；`root` 是否指向数据根 |
+| 面板没有「人工操作」栏 | 插件配置是否 `actions: false`；`actions.json` 能否取到；宿主是否注册了 `action.json` 路由 |
+| 点了「人工操作」失败 | 失败信息里的 exit / stderr：多为 `python` 找不到（配 `python` 或 `ECM_PYTHON`）或 `toolsDir` 下无工具；`tool-missing` / `spawn` 报错会直说 |
 | 面板有数据但为空 | 数据根下 `06-数据与记录/结果` 与 `10-上下文矩阵/projects/<project_id>` 是否存在 |
 | 账本数对不上 | 跑 `ecm-build.py` 重建投影；再看 CSV 最后一行 id |
 | 审计 FAIL | 先看是否为「漂移但账本没有新 CU」；是就先记账再采信基线，不许改回去变绿 |
@@ -68,8 +70,10 @@ tools/                             16 个 Python 文件（14 个命令 + ecm_pat
 3. **Windows 中文文件只用 Python 或 edit 工具读写**，别用 PowerShell 的 `Get-Content`/`Set-Content` 往返（会乱码）。
 4. **JS 与 Python 的根解析必须同序**：`shared/ecm-config.js` 与 `tools/ecm_paths.py` 都是 `ECM_ROOT` > 配置 > `$DSH_HOME/ecm`；改一处要同步另一处与文档。
 5. **改默认根**只改这两个文件；writer 的 `DEFAULT_DATA_DIR` / 面板的 `DEFAULT_ROOT` / 注入的 `dataRoot` 都调用它们，别再各写一份。
-6. **车道自愈**：`tools/ecm-lane-heal.py` 会把 `cwd` 落在 DSH 内部目录（`$DSH_HOME/profiles`、`$DSH_HOME/sessions`）的会话整目录移入隔离区 `<数据根父目录>/ecm-isolation/quarantine/<时间戳>/`，**不删、可移回**。它已接进 `ecm-finish.py` 的第一步；要预先看会动哪些，用 `--check`。隔离区路径可用 `ECM_ISOLATION` 覆盖，证据目录（`ecm-exclude-check.py --purge`）也放在那里。
-7. **分体安装**（插件在包里、数据在别处）时：工具目录必须按**脚本自身位置**解析（`os.path.dirname(__file__)`），不能按数据根推；`ecm-audit` / `ecm-finish` 调子进程时必须把当前根通过 `ECM_ROOT` 传下去，否则子工具会回落到默认根。
-8. **argparse 工具要显式声明 `--root`**：根解析器会消费这个参数，但 argparse 不认识会直接报错退出。
-9. **新装实例的审计**：账本 0 行时矩阵类检查判 WARN（「尚无数据」不是坏）；`guided-recall.py --selftest` 在空库时跳过缺样本项，不再报 FAIL；样本不足时审计仍只记 WARN。
-10. **面板客户端注册 id** 必须等于 bundle 包名（现在 `dsh-ecm-bundle`）；从独立插件 `dsh-matrix-ui` 搬进来时最容易忘，`check-bundle.py` 会抓。
+6. **面板操作是白名单写入口**：`ACTIONS` 里只有 4 个固定工具与固定 argv；不要为了「方便」接受前端传来的脚本名/参数/路径 —— 那会把本机写权限暴露给网页。令牌、`Content-Type: application/json`、loopback 三重检查都保留。
+7. **会话归档是移动不是删除**：`ecm-session-archive.py` 默认 dry-run；`--apply` 前确认 `archive-root` 不在 `sessions-root` 里，且目标磁盘有足够空间（跨盘移动会复制）。不要把它做成自动后台任务而不加 `--older-days` 保护。
+8. **车道自愈**：`tools/ecm-lane-heal.py` 会把 `cwd` 落在 DSH 内部目录（`$DSH_HOME/profiles`、`$DSH_HOME/sessions`）的会话整目录移入隔离区 `<数据根父目录>/ecm-isolation/quarantine/<时间戳>/`，**不删、可移回**。它已接进 `ecm-finish.py` 的第一步；要预先看会动哪些，用 `--check`。隔离区路径可用 `ECM_ISOLATION` 覆盖，证据目录（`ecm-exclude-check.py --purge`）也放在那里。
+9. **分体安装**（插件在包里、数据在别处）时：工具目录必须按**脚本自身位置**解析（`os.path.dirname(__file__)`），不能按数据根推；`ecm-audit` / `ecm-finish` 调子进程时必须把当前根通过 `ECM_ROOT` 传下去，否则子工具会回落到默认根；面板操作执行器已默认用 `--root <root>` 明确传根。
+10. **argparse 工具要显式声明 `--root`**：根解析器会消费这个参数，但 argparse 不认识会直接报错退出。
+11. **新装实例的审计**：账本 0 行时矩阵类检查判 WARN（「尚无数据」不是坏）；`guided-recall.py --selftest` 在空库时跳过缺样本项，不再报 FAIL；样本不足时审计仍只记 WARN。
+12. **面板客户端注册 id** 必须等于 bundle 包名（现在 `dsh-ecm-bundle`）；从独立插件 `dsh-matrix-ui` 搬进来时最容易忘，`check-bundle.py` 会抓。
